@@ -1,16 +1,10 @@
 package tests
 
 import (
-	"context"
-	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"github.com/shawnbanta/spruce-takehome/internal/httpapi"
-	"github.com/shawnbanta/spruce-takehome/internal/store"
 )
 
 const pageCSP = "default-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
@@ -54,8 +48,7 @@ func TestRecoverAndCancelPages_SendCSP(t *testing.T) {
 func TestDemoPages_HiddenUnlessDemoMode(t *testing.T) {
 	a := newApp(t)
 	checks := []struct{ method, path string }{
-		{http.MethodGet, "/demo"},
-		{http.MethodGet, "/demo/accounts"},
+		{http.MethodGet, "/demo/outbox"},
 		{http.MethodGet, "/demo/personas"},
 		{http.MethodPost, "/demo/reset"},
 	}
@@ -72,79 +65,6 @@ func TestDemoPages_HiddenUnlessDemoMode(t *testing.T) {
 		if res.StatusCode != http.StatusNotFound {
 			t.Fatalf("%s %s %d", c.method, c.path, res.StatusCode)
 		}
-	}
-}
-
-func TestDemoAccounts_RequiresKeyAndReturnsNoSecrets(t *testing.T) {
-	a := newApp(t)
-	email := "patient@example.test"
-	phone := "+15555550100"
-	pw := testPasswordHash
-	if err := store.InsertAccount(context.Background(), a.pool, store.Account{
-		ID: store.DemoPatientID, Role: "patient", Email: email, Phone: &phone,
-		PasswordHash: &pw, CredentialVersion: 1,
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	const demoKey = "demo-key-for-tests!!"
-	srv := httptest.NewServer(httpapi.New(a.svc, httpapi.Config{
-		DemoMode: true, DemoKey: demoKey, IPPerMin: 100000, IPBurst: 100000,
-	}))
-	t.Cleanup(srv.Close)
-
-	res, err := a.client.Get(srv.URL + "/demo/accounts")
-	if err != nil {
-		t.Fatal(err)
-	}
-	res.Body.Close()
-	if res.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("missing key %d", res.StatusCode)
-	}
-
-	req, err := http.NewRequest(http.MethodGet, srv.URL+"/demo/accounts", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("X-Demo-Key", demoKey)
-	res, err = a.client.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	body, _ := io.ReadAll(res.Body)
-	res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		t.Fatalf("accounts %d %s", res.StatusCode, body)
-	}
-	var parsed struct {
-		Accounts []map[string]string `json:"accounts"`
-	}
-	if err := json.Unmarshal(body, &parsed); err != nil {
-		t.Fatal(err)
-	}
-	if len(parsed.Accounts) != 1 || parsed.Accounts[0]["id"] != store.DemoPatientID {
-		t.Fatalf("accounts %#v", parsed.Accounts)
-	}
-	allowed := map[string]bool{"id": true, "role": true, "masked_email": true, "masked_phone": true}
-	for k := range parsed.Accounts[0] {
-		if !allowed[k] {
-			t.Fatalf("unexpected field %s", k)
-		}
-	}
-	text := string(body)
-	for _, secret := range []string{email, phone, pw, "token", "code", "hash"} {
-		if strings.Contains(text, secret) {
-			t.Fatalf("demo accounts contained %q", secret)
-		}
-	}
-
-	page, err := a.client.Get(srv.URL + "/demo")
-	if err != nil {
-		t.Fatal(err)
-	}
-	page.Body.Close()
-	if page.StatusCode != http.StatusOK || page.Header.Get("Content-Security-Policy") != pageCSP {
-		t.Fatalf("demo page %d", page.StatusCode)
 	}
 }
 

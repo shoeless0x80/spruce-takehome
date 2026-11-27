@@ -1,11 +1,5 @@
-body { font: 16px/1.4 system-ui, sans-serif; margin: 1.5rem; max-width: 46rem; color: #1a1a1a; }
-h1, h2 { margin: 0 0 0.6rem; }
+body { font: 16px/1.4 system-ui, sans-serif; margin: 1.5rem; max-width: 28rem; color: #1a1a1a; }
+h1 { margin: 0 0 0.6rem; }
 label { display: block; margin: 0.5rem 0; }
-input, select, button { font: inherit; }
-input, select { width: 100%; box-sizing: border-box; }
-button { margin: 0.3rem 0.4rem 0.3rem 0; }
-section { border: 1px solid #ccc; padding: 0.8rem 1rem; margin: 0 0 1rem; }
-pre { white-space: pre-wrap; word-break: break-word; }
-.banner { font-weight: 700; letter-spacing: 0.04em; }
-a { margin-right: 0.8rem; }
-.msg { border-top: 1px solid #ddd; padding: 0.5rem 0; }
+input, button { font: inherit; }
+input { width: 100%; box-sizing: border-box; }

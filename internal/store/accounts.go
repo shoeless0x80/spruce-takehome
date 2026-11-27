@@ -175,8 +175,7 @@ func ListOtherOrgAdmins(ctx context.Context, q Querier, orgID, excludeAccountID 
 	return out, rows.Err()
 }
 
-// Fixed fake ids shared with the demo seeder. The account list names these
-// rows only, so a database that also holds other accounts does not list them.
+// Fixed ids for the fake dataset inserted by demo.Reset.
 const (
 	DemoOrgTwo  = "11111111-1111-4111-8111-111111111111"
 	DemoOrgSolo = "22222222-2222-4222-8222-222222222222"
@@ -192,34 +191,6 @@ const (
 	DemoSeniorAgent  = "44444444-4444-4444-8444-bbbbbbbbbbb1"
 	DemoSeniorAgent2 = "44444444-4444-4444-8444-bbbbbbbbbbb2"
 )
-
-var demoAccountIDs = []string{
-	DemoAdminA, DemoAdminB, DemoClinician, DemoClinicianNo, DemoSoloAdmin, DemoPatientID,
-}
-
-// ListDemoAccounts reads id, role, and contact for the seed rows.
-// It does not select password_hash or any token column.
-func ListDemoAccounts(ctx context.Context, q Querier) ([]Account, error) {
-	rows, err := q.Query(ctx, `
-		SELECT id, role, email, phone
-		FROM accounts
-		WHERE id::text = ANY($1)
-		ORDER BY id
-	`, demoAccountIDs)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]Account, 0)
-	for rows.Next() {
-		var a Account
-		if err := rows.Scan(&a.ID, &a.Role, &a.Email, &a.Phone); err != nil {
-			return nil, err
-		}
-		out = append(out, a)
-	}
-	return out, rows.Err()
-}
 
 // TruncateDemo wipes the tables the fake dataset owns, in the current schema.
 // schema_migrations is not included. RESTART IDENTITY makes the next audit row

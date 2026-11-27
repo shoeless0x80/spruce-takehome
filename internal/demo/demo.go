@@ -48,8 +48,7 @@ const (
 )
 
 // Credential is base64url(HMAC-SHA256(demoKey, "persona:"+name)), no padding.
-// The same function serves seed and GET /demo/personas, so the value handed to
-// the browser is the value whose hash was stored.
+// Reset stores the SHA-256 of this string. GET /demo/personas recomputes it.
 func Credential(demoKey, name string) string {
 	mac := hmac.New(sha256.New, []byte(demoKey))
 	_, _ = mac.Write([]byte("persona:" + name))

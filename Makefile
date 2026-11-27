@@ -1,4 +1,4 @@
-.PHONY: run test demo seed fmt lint
+.PHONY: run test demo fmt lint
 
 DATABASE_URL ?= postgres://spruce:spruce@localhost:5432/spruce?sslmode=disable
 BASE_URL ?= http://localhost:8080
@@ -6,7 +6,7 @@ BASE_URL ?= http://localhost:8080
 DEMO_KEY ?= local-demo-key-not-for-production
 
 run:
-	docker compose up --build
+	docker compose up --build -d
 
 test:
 	docker compose up -d postgres
@@ -15,9 +15,6 @@ test:
 		sleep 1; \
 	done
 	DATABASE_URL='$(DATABASE_URL)' go test -race ./...
-
-seed:
-	DATABASE_URL='$(DATABASE_URL)' DEMO_KEY='$(DEMO_KEY)' go run ./cmd/seed
 
 demo:
 	DEMO_KEY='$(DEMO_KEY)' ./scripts/demo.sh '$(BASE_URL)'

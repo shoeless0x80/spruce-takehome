@@ -16,7 +16,6 @@ import (
 	"github.com/shawnbanta/spruce-takehome/internal/clock"
 	"github.com/shawnbanta/spruce-takehome/internal/demo"
 	"github.com/shawnbanta/spruce-takehome/internal/notify"
-	"github.com/shawnbanta/spruce-takehome/internal/security"
 	"github.com/shawnbanta/spruce-takehome/internal/store"
 )
 
@@ -114,38 +113,6 @@ func (s *Service) ListOutbox(ctx context.Context, accountID string) ([]store.Out
 		return nil, ErrBadRequest
 	}
 	return store.ListOutboxByAccount(ctx, s.store.Pool(), accountID)
-}
-
-// DemoAccount is one seeded fake account for the demo dropdown.
-// The fields are already masked. There is no email, phone, password, or token.
-type DemoAccount struct {
-	ID          string
-	Role        string
-	MaskedEmail string
-	MaskedPhone string
-}
-
-// ListDemoAccounts returns the fixed seed rows only, with contact masked.
-// Other accounts in the same database are not listed.
-func (s *Service) ListDemoAccounts(ctx context.Context) ([]DemoAccount, error) {
-	rows, err := store.ListDemoAccounts(ctx, s.store.Pool())
-	if err != nil {
-		return nil, err
-	}
-	out := make([]DemoAccount, 0, len(rows))
-	for _, row := range rows {
-		phone := ""
-		if row.Phone != nil {
-			phone = *row.Phone
-		}
-		out = append(out, DemoAccount{
-			ID:          row.ID,
-			Role:        row.Role,
-			MaskedEmail: security.MaskEmail(row.Email),
-			MaskedPhone: security.MaskPhone(phone),
-		})
-	}
-	return out, nil
 }
 
 // ResetDemo rebuilds the fake dataset and restarts the audit chain.

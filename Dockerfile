@@ -1,4 +1,4 @@
-# Build a static binary. Distroless has no shell, package manager, or seed tool.
+# Build a static binary. Distroless has no shell or package manager.
 # CGO is off so the binary does not need libc.
 
 FROM golang:1.23-bookworm AS build

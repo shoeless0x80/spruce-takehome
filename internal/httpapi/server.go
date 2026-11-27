@@ -31,8 +31,8 @@ type Config struct {
 	TrustProxy string
 }
 
-// New builds the mux. /demo/outbox is omitted unless DemoMode is set, so a
-// production process does not have the route at all.
+// New builds the mux. The /demo routes are omitted unless DemoMode is set,
+// so a production process does not have them at all.
 func New(svc *recovery.Service, cfg Config) http.Handler {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
@@ -46,7 +46,6 @@ func New(svc *recovery.Service, cfg Config) http.Handler {
 	s := &server{
 		svc:     svc,
 		log:     cfg.Logger,
-		demo:    cfg.DemoMode,
 		demoKey: cfg.DemoKey,
 		limit:   newLimiter(cfg.IPPerMin, cfg.IPBurst),
 		trust:   cfg.TrustProxy,
@@ -68,10 +67,8 @@ func New(svc *recovery.Service, cfg Config) http.Handler {
 	mux.HandleFunc("GET /assets/app.css", s.asset("app.css", "text/css; charset=utf-8"))
 	if cfg.DemoMode {
 		mux.HandleFunc("GET /demo/outbox", s.demoOutbox)
-		mux.HandleFunc("GET /demo/accounts", s.demoAccounts)
 		mux.HandleFunc("GET /demo/personas", s.demoPersonas)
 		mux.HandleFunc("POST /demo/reset", s.demoReset)
-		mux.HandleFunc("GET /demo", s.html("demo.html"))
 	}
 	return s.logRequests(mux)
 }
@@ -79,7 +76,6 @@ func New(svc *recovery.Service, cfg Config) http.Handler {
 type server struct {
 	svc     *recovery.Service
 	log     *slog.Logger
-	demo    bool
 	demoKey string
 	limit   *limiter
 	trust   string
@@ -298,28 +294,6 @@ func (s *server) demoOutbox(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"messages": out})
-}
-
-func (s *server) demoAccounts(w http.ResponseWriter, r *http.Request) {
-	if !s.demoKeyOK(r) {
-		writeError(w, recovery.ErrUnauthorized)
-		return
-	}
-	rows, err := s.svc.ListDemoAccounts(r.Context())
-	if err != nil {
-		s.fail(w, "demo_accounts", err)
-		return
-	}
-	out := make([]map[string]string, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, map[string]string{
-			"id":           row.ID,
-			"role":         row.Role,
-			"masked_email": row.MaskedEmail,
-			"masked_phone": row.MaskedPhone,
-		})
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"accounts": out})
 }
 
 // demoKeyOK hashes both sides so a short guess does not return on length.

@@ -21,7 +21,7 @@ func Connect(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 	}
 	cfg.MaxConns = 10
 	// The developer-plan database allows 20 connections. Leave room for a
-	// seed process or a proxy session beside this pool.
+	// proxy session beside this pool.
 	cfg.HealthCheckPeriod = 30 * time.Second
 	cfg.AfterConnect = func(ctx context.Context, c *pgx.Conn) error {
 		_, err := c.Exec(ctx, "SET TIME ZONE 'UTC'")
