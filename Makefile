@@ -17,11 +17,10 @@ test:
 	DATABASE_URL='$(DATABASE_URL)' go test -race ./...
 
 seed:
-	DATABASE_URL='$(DATABASE_URL)' go run ./cmd/seed > .demo.env
-	@echo "wrote .demo.env"
+	DATABASE_URL='$(DATABASE_URL)' DEMO_KEY='$(DEMO_KEY)' go run ./cmd/seed
 
-demo: seed
-	bash -c 'set -a; . ./.demo.env; set +a; DEMO_KEY="$(DEMO_KEY)" ./scripts/demo.sh "$(BASE_URL)"'
+demo:
+	DEMO_KEY='$(DEMO_KEY)' ./scripts/demo.sh '$(BASE_URL)'
 
 fmt:
 	gofmt -w ./cmd ./internal ./migrations ./tests

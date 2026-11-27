@@ -53,14 +53,24 @@ func TestRecoverAndCancelPages_SendCSP(t *testing.T) {
 
 func TestDemoPages_HiddenUnlessDemoMode(t *testing.T) {
 	a := newApp(t)
-	for _, path := range []string{"/demo", "/demo/accounts"} {
-		res, err := a.client.Get(a.srv.URL + path)
+	checks := []struct{ method, path string }{
+		{http.MethodGet, "/demo"},
+		{http.MethodGet, "/demo/accounts"},
+		{http.MethodGet, "/demo/personas"},
+		{http.MethodPost, "/demo/reset"},
+	}
+	for _, c := range checks {
+		req, err := http.NewRequest(c.method, a.srv.URL+c.path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := a.client.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
 		res.Body.Close()
 		if res.StatusCode != http.StatusNotFound {
-			t.Fatalf("%s %d", path, res.StatusCode)
+			t.Fatalf("%s %s %d", c.method, c.path, res.StatusCode)
 		}
 	}
 }

@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Fake-data demo. Requires curl and python3. Credentials come from the
-# environment; `make demo` loads .demo.env and the local DEMO_KEY.
-# Bash 3.2 is enough (the macOS /bin/bash). Do not use mapfile.
+# Fake-data demo. Requires curl and python3. The only secret is DEMO_KEY.
+# Credentials are fetched from GET /demo/personas. Bash 3.2 is enough.
 set -euo pipefail
 
 BASE="${1:-}"
@@ -11,18 +10,10 @@ if [[ -z "$BASE" ]]; then
 fi
 BASE="${BASE%/}"
 
-need() {
-  if [[ -z "${!1:-}" ]]; then
-    echo "missing $1. Run make seed, source .demo.env, and set DEMO_KEY." >&2
-    exit 1
-  fi
-}
-need DEMO_KEY
-need AGENT_KEY
-need PATIENT_ID
-need COADMIN_A_ID
-need COADMIN_B_SESSION
-need CLINICIAN_ID
+if [[ -z "${DEMO_KEY:-}" ]]; then
+  echo "missing DEMO_KEY" >&2
+  exit 1
+fi
 
 section() { printf '\n== %s\n' "$1"; }
 ok() { printf '  ok   %s\n' "$1"; }
@@ -72,6 +63,33 @@ print({"token": token, "code": code}[sys.argv[1]])
 json_get() {
   python3 -c 'import json,sys; print(json.loads(sys.argv[1])[sys.argv[2]])' "$1" "$2"
 }
+
+persona_field() {
+  python3 -c '
+import json, sys
+rows = json.load(sys.stdin)
+name, key = sys.argv[1], sys.argv[2]
+for row in rows:
+    if row.get("name") == name:
+        print(row.get(key) or "")
+        raise SystemExit
+raise SystemExit("missing persona " + name)
+' "$1" "$2"
+}
+
+section "reset and personas"
+req POST "$BASE/demo/reset" -H "X-Demo-Key: $DEMO_KEY"
+expect 200 "reset demo"
+req GET "$BASE/demo/personas" -H "X-Demo-Key: $DEMO_KEY"
+expect 200 "personas"
+AGENT_KEY="$(printf '%s' "$RESP" | persona_field agent credential)"
+PATIENT_ID="$(printf '%s' "$RESP" | persona_field patient account_id)"
+COADMIN_A_ID="$(printf '%s' "$RESP" | persona_field coadmin_a account_id)"
+COADMIN_B_SESSION="$(printf '%s' "$RESP" | persona_field coadmin_b credential)"
+CLINICIAN_ID="$(printf '%s' "$RESP" | persona_field clinician account_id)"
+if [[ -z "$AGENT_KEY" || -z "$PATIENT_ID" || -z "$COADMIN_A_ID" || -z "$COADMIN_B_SESSION" || -z "$CLINICIAN_ID" ]]; then
+  die "personas response was missing a credential"
+fi
 
 section "health"
 req GET "$BASE/healthz"

@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/shawnbanta/spruce-takehome/internal/clock"
+	"github.com/shawnbanta/spruce-takehome/internal/demo"
 	"github.com/shawnbanta/spruce-takehome/internal/notify"
 	"github.com/shawnbanta/spruce-takehome/internal/security"
 	"github.com/shawnbanta/spruce-takehome/internal/store"
@@ -145,6 +146,12 @@ func (s *Service) ListDemoAccounts(ctx context.Context) ([]DemoAccount, error) {
 		})
 	}
 	return out, nil
+}
+
+// ResetDemo rebuilds the fake dataset and restarts the audit chain.
+// The demo key is the HMAC input. It is not stored.
+func (s *Service) ResetDemo(ctx context.Context, demoKey string) error {
+	return demo.Reset(ctx, s.store.Pool(), demoKey, s.now())
 }
 
 func (s *Service) now() time.Time {

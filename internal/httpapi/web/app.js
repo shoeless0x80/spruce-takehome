@@ -39,7 +39,6 @@
     req.then(function (res) { el.textContent = describe(res.data); return res; })
       .catch(function () { el.textContent = "request failed"; });
   }
-  function auth(id) { return { Authorization: "Bearer " + $(id).value }; }
 
   function initRecover() {
     var status = $("status"), form = $("form");
@@ -100,26 +99,59 @@
 
   function initDemo() {
     var key = $("demo-key"), agentOut = $("agent-out"), orgOut = $("org-out");
-    var agentAccount = $("agent-account"), inboxAccount = $("inbox-account");
-    function fill(select, accounts) {
+    var people = [];
+    function person(name) {
+      for (var i = 0; i < people.length; i++) if (people[i].name === name) return people[i];
+      return null;
+    }
+    function bearer(select) {
+      var p = person(select.value);
+      return { Authorization: "Bearer " + (p ? p.credential : "") };
+    }
+    function accountID(select) {
+      var p = person(select.value);
+      return p ? p.account_id : "";
+    }
+    function fill(select, rows, preferred) {
       select.replaceChildren();
-      (accounts || []).forEach(function (a) {
+      rows.forEach(function (p) {
         var o = document.createElement("option");
-        o.value = a.id;
-        o.textContent = a.role + " " + a.masked_email + " " + a.masked_phone;
+        o.value = p.name;
+        o.textContent = p.label;
         select.appendChild(o);
       });
+      if (preferred) select.value = preferred;
     }
-    $("load-accounts").addEventListener("click", function () {
-      call("GET", "/demo/accounts", { "X-Demo-Key": key.value }).then(function (res) {
-        if (res.status !== 200) return say($("inbox"), describe(res.data));
-        fill(agentAccount, res.data.accounts);
-        fill(inboxAccount, res.data.accounts);
-      }).catch(function () { say($("inbox"), "request failed"); });
+    function apply(rows) {
+      people = rows || [];
+      fill($("act-agent"), people.filter(function (p) { return p.credential_type === "api_key"; }), "agent");
+      fill($("act-admin"), people.filter(function (p) { return p.role === "org_admin"; }), "coadmin_b");
+      var accounts = people.filter(function (p) { return p.credential_type === "session"; });
+      fill($("agent-account"), accounts, "patient");
+      fill($("inbox-account"), accounts, "patient");
+    }
+    function load() {
+      return call("GET", "/demo/personas", { "X-Demo-Key": key.value }).then(function (res) {
+        if (res.status !== 200 || !Array.isArray(res.data)) {
+          say($("demo-status"), describe(res.data));
+          return;
+        }
+        apply(res.data);
+        say($("demo-status"), "Demo ready.");
+      });
+    }
+    $("load-demo").addEventListener("click", function () {
+      load().catch(function () { say($("demo-status"), "request failed"); });
+    });
+    $("reset-demo").addEventListener("click", function () {
+      call("POST", "/demo/reset", { "X-Demo-Key": key.value }).then(function (res) {
+        if (res.status !== 200) return say($("demo-status"), describe(res.data));
+        return load();
+      }).catch(function () { say($("demo-status"), "request failed"); });
     });
     $("start").addEventListener("click", function () {
-      show(agentOut, call("POST", "/v1/support/recoveries", auth("agent-key"), {
-        account_id: agentAccount.value,
+      show(agentOut, call("POST", "/v1/support/recoveries", bearer($("act-agent")), {
+        account_id: accountID($("agent-account")),
         ticket_id: $("ticket").value,
         reason: $("reason").value,
         verification_performed: ["name"]
@@ -132,21 +164,21 @@
       }));
     });
     $("senior-approve").addEventListener("click", function () {
-      show(agentOut, call("POST", "/v1/support/recoveries/" + encodeURIComponent($("senior-id").value) + "/approve", auth("agent-key")));
+      show(agentOut, call("POST", "/v1/support/recoveries/" + encodeURIComponent($("senior-id").value) + "/approve", bearer($("act-agent"))));
     });
     $("list-pending").addEventListener("click", function () {
-      show(orgOut, call("GET", "/v1/org/recoveries", auth("session")).then(function (res) {
+      show(orgOut, call("GET", "/v1/org/recoveries", bearer($("act-admin"))).then(function (res) {
         var rows = res.data && res.data.recoveries;
         if (rows && rows[0]) $("org-id").value = rows[0].recovery_id;
         return res;
       }));
     });
     $("org-approve").addEventListener("click", function () {
-      show(orgOut, call("POST", "/v1/org/recoveries/" + encodeURIComponent($("org-id").value) + "/approve", auth("session")));
+      show(orgOut, call("POST", "/v1/org/recoveries/" + encodeURIComponent($("org-id").value) + "/approve", bearer($("act-admin"))));
     });
     $("refresh").addEventListener("click", function () {
       var inbox = $("inbox");
-      call("GET", "/demo/outbox?account_id=" + encodeURIComponent(inboxAccount.value), {
+      call("GET", "/demo/outbox?account_id=" + encodeURIComponent(accountID($("inbox-account"))), {
         "X-Demo-Key": key.value
       }).then(function (res) {
         inbox.replaceChildren();

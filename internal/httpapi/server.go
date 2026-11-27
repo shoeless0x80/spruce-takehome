@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shawnbanta/spruce-takehome/internal/demo"
 	"github.com/shawnbanta/spruce-takehome/internal/recovery"
 	"github.com/shawnbanta/spruce-takehome/internal/security"
 )
@@ -68,6 +69,8 @@ func New(svc *recovery.Service, cfg Config) http.Handler {
 	if cfg.DemoMode {
 		mux.HandleFunc("GET /demo/outbox", s.demoOutbox)
 		mux.HandleFunc("GET /demo/accounts", s.demoAccounts)
+		mux.HandleFunc("GET /demo/personas", s.demoPersonas)
+		mux.HandleFunc("POST /demo/reset", s.demoReset)
 		mux.HandleFunc("GET /demo", s.html("demo.html"))
 	}
 	return s.logRequests(mux)
@@ -322,6 +325,34 @@ func (s *server) demoAccounts(w http.ResponseWriter, r *http.Request) {
 // demoKeyOK hashes both sides so a short guess does not return on length.
 func (s *server) demoKeyOK(r *http.Request) bool {
 	return security.HashEqualString(s.demoKey, r.Header.Get("X-Demo-Key"))
+}
+
+func (s *server) demoPersonas(w http.ResponseWriter, r *http.Request) {
+	if !s.demoKeyOK(r) {
+		writeError(w, recovery.ErrUnauthorized)
+		return
+	}
+	// Recompute from the server key, not from the header. The header only
+	// opens the gate. This list is the catalog plus those MACs. It has no
+	// recovery token, SMS code, or hash to leak.
+	rows, err := demo.Personas(s.demoKey)
+	if err != nil {
+		s.fail(w, "demo_personas", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rows)
+}
+
+func (s *server) demoReset(w http.ResponseWriter, r *http.Request) {
+	if !s.demoKeyOK(r) {
+		writeError(w, recovery.ErrUnauthorized)
+		return
+	}
+	if err := s.svc.ResetDemo(r.Context(), s.demoKey); err != nil {
+		s.fail(w, "demo_reset", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 func (s *server) fail(w http.ResponseWriter, op string, err error) {

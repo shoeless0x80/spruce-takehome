@@ -175,19 +175,26 @@ func ListOtherOrgAdmins(ctx context.Context, q Querier, orgID, excludeAccountID 
 	return out, rows.Err()
 }
 
-// DemoPatientID is the fixed fake patient created by cmd/seed.
-// The demo account list uses these ids and no others.
-const DemoPatientID = "33333333-3333-4333-8333-aaaaaaaaaaa1"
+// Fixed fake ids shared with the demo seeder. The account list names these
+// rows only, so a database that also holds other accounts does not list them.
+const (
+	DemoOrgTwo  = "11111111-1111-4111-8111-111111111111"
+	DemoOrgSolo = "22222222-2222-4222-8222-222222222222"
 
-// demoAccountIDs match cmd/seed. Keep them together: the dropdown must name
-// the fake rows only, and this query must not grow to "every account".
+	DemoAdminA       = "11111111-1111-4111-8111-aaaaaaaaaaa1"
+	DemoAdminB       = "11111111-1111-4111-8111-aaaaaaaaaaa2"
+	DemoClinician    = "11111111-1111-4111-8111-ccccccccccc1"
+	DemoClinicianNo  = "11111111-1111-4111-8111-ccccccccccc2"
+	DemoSoloAdmin    = "22222222-2222-4222-8222-aaaaaaaaaaa1"
+	DemoPatientID    = "33333333-3333-4333-8333-aaaaaaaaaaa1"
+	DemoAgentID      = "44444444-4444-4444-8444-aaaaaaaaaaa1"
+	DemoLinkedAgent  = "44444444-4444-4444-8444-aaaaaaaaaaa2"
+	DemoSeniorAgent  = "44444444-4444-4444-8444-bbbbbbbbbbb1"
+	DemoSeniorAgent2 = "44444444-4444-4444-8444-bbbbbbbbbbb2"
+)
+
 var demoAccountIDs = []string{
-	"11111111-1111-4111-8111-aaaaaaaaaaa1",
-	"11111111-1111-4111-8111-aaaaaaaaaaa2",
-	"11111111-1111-4111-8111-ccccccccccc1",
-	"11111111-1111-4111-8111-ccccccccccc2",
-	"22222222-2222-4222-8222-aaaaaaaaaaa1",
-	DemoPatientID,
+	DemoAdminA, DemoAdminB, DemoClinician, DemoClinicianNo, DemoSoloAdmin, DemoPatientID,
 }
 
 // ListDemoAccounts reads id, role, and contact for the seed rows.
@@ -212,6 +219,18 @@ func ListDemoAccounts(ctx context.Context, q Querier) ([]Account, error) {
 		out = append(out, a)
 	}
 	return out, rows.Err()
+}
+
+// TruncateDemo wipes the tables the fake dataset owns, in the current schema.
+// schema_migrations is not included. RESTART IDENTITY makes the next audit row
+// id 1; the chain itself is valid because that row's prev_hash is the genesis
+// (32 zero bytes), not because of the id.
+func TruncateDemo(ctx context.Context, q Querier) error {
+	_, err := q.Exec(ctx, `
+		TRUNCATE outbox, audit_log, recoveries, sessions, agents, accounts, orgs
+		RESTART IDENTITY
+	`)
+	return err
 }
 
 // UpdatePassword sets the PHC string, bumps credential_version, and starts the hold.

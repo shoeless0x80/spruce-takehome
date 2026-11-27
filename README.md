@@ -12,69 +12,35 @@ Docker and Go 1.23 or newer.
 docker compose up --build
 ```
 
-In another shell, against the Postgres published on localhost:
+In another shell, with the server up:
 
 ```bash
-make seed
-set -a
-. ./.demo.env
-set +a
-export DEMO_KEY=local-demo-key-not-for-production
-./scripts/demo.sh http://localhost:8080
+make demo
 ```
 
-`make demo` does the seed and the script. The server from `docker compose` has to be up first.
+`make demo` resets the fake dataset through the API and runs the script. The only secret is the demo key, `local-demo-key-not-for-production`.
 
 `make test` starts Postgres if it is not already up and runs `go test -race ./...`. `make lint` is `go vet ./...`. `make fmt` is `gofmt`.
 
 The compose app runs with `ENV=dev`, so a missing `RECOVERY_HMAC_KEY` becomes a dev-only default that the process logs at startup. That default will not boot when `ENV` is anything else.
 
-Seed data is fake: `@example.test` addresses and `555` phone numbers. Re-running seed deletes only those fixed demo ids.
+Seed data is fake: `@example.test` addresses and `555` phone numbers. Reset replaces that dataset and starts the audit chain over.
 
 ## Demo
 
-Browser, at `http://localhost:8080` after `docker compose up --build` and `make seed`. Paste values from `.demo.env`. The demo key for compose is `local-demo-key-not-for-production`. Nothing you type is stored or put in the URL.
+A reviewer needs the URL and one key.
 
-1. Open `/demo`. Paste the demo key, click Load accounts, and paste `AGENT_KEY`.
-2. Choose the patient row (`***-***-0100`) and click Start recovery. The response shows a masked contact and a recovery id.
-3. Choose that same patient, click Refresh, and open the recovery link on the email row.
-4. Type the SMS code from the phone row and a new password twice (at least 12 characters, and not `initial-password-1`). The page confirms the password changed.
-5. Submit that same page again. The response is `invalid_or_expired`.
-6. On `/demo`, start a recovery for the org admin ending in `0101`. Paste `COADMIN_B_SESSION` and click Approve on that recovery id. Refresh the inbox: the email link and the SMS code show up after the approval.
+- Local: `http://localhost:8080/demo` and `local-demo-key-not-for-production`
+- After a Fly deploy: `https://<app>.fly.dev/demo` and the `DEMO_KEY` you set
+
+Open `/demo`, enter the key, and click Load demo. Reset demo rebuilds the fake accounts if a previous run left one in progress. Act as Support agent to start a recovery for the Patient, open the email link from the inbox, and type the SMS code shown there. Act as Co-admin B to approve a recovery started for Co-admin A.
 
 ```bash
 make test
 make demo
 ```
 
-`$BASE` is `http://localhost:8080`. Source `.demo.env` first. For the first two attacks, `$TOKEN` and `$SMS` are the email token and SMS code of a recovery you just started (the outbox, or the inbox panel). Each line prints a status.
-
-```bash
-# Replay. Expected: 400
-curl -sS -o /dev/null -w "%{http_code}\n" -X POST "$BASE/v1/recoveries/complete" \
-  -H 'Content-Type: application/json' \
-  -d "{\"token\":\"$TOKEN\",\"sms_code\":\"$SMS\",\"new_password\":\"correct-horse-battery\"}"
-
-# Five wrong codes, then the real one. Expected: 400 each time.
-for i in 1 2 3 4 5; do
-  curl -sS -o /dev/null -w "%{http_code}\n" -X POST "$BASE/v1/recoveries/complete" \
-    -H 'Content-Type: application/json' \
-    -d "{\"token\":\"$TOKEN\",\"sms_code\":\"00000000\",\"new_password\":\"correct-horse-battery\"}"
-done
-curl -sS -o /dev/null -w "%{http_code}\n" -X POST "$BASE/v1/recoveries/complete" \
-  -H 'Content-Type: application/json' \
-  -d "{\"token\":\"$TOKEN\",\"sms_code\":\"$SMS\",\"new_password\":\"correct-horse-battery\"}"
-
-# Agent picks the destination. Expected: 400
-curl -sS -o /dev/null -w "%{http_code}\n" -X POST "$BASE/v1/support/recoveries" \
-  -H "Authorization: Bearer $AGENT_KEY" -H 'Content-Type: application/json' \
-  -d "{\"account_id\":\"$PATIENT_ID\",\"ticket_id\":\"T-9\",\"reason\":\"redirect\",\"verification_performed\":[],\"email\":\"evil@example.test\"}"
-
-# Agent recovers their own linked account. Expected: 403
-curl -sS -o /dev/null -w "%{http_code}\n" -X POST "$BASE/v1/support/recoveries" \
-  -H "Authorization: Bearer $LINKED_AGENT_KEY" -H 'Content-Type: application/json' \
-  -d "{\"account_id\":\"$PATIENT_ID\",\"ticket_id\":\"T-own\",\"reason\":\"self\",\"verification_performed\":[\"name\"]}"
-```
+`make demo` needs the server running. It uses the same demo key and prints the result of the happy path, the co-admin approval, a replay, a five-guess lock, and an attempt to choose the destination.
 
 ## Public URL
 
@@ -86,13 +52,11 @@ https://<the app name in fly.toml>.fly.dev
 
 The name in `fly.toml` is a placeholder. Change it if it is already taken, then use that host.
 
-Local demo key, for compose only: `local-demo-key-not-for-production`.
-
-Agent keys, session tokens, and account ids are printed by `make seed` into `.demo.env`. They change every seed. Nothing in that file is a real credential.
+Local demo key, for compose only: `local-demo-key-not-for-production`. Persona credentials are derived from that key and are not stored in plaintext.
 
 ## curl
 
-`BASE` is `http://localhost:8080` or the Fly hostname. Source `.demo.env` first. `DEMO_KEY` is the local value above, or the Fly secret.
+`BASE` is `http://localhost:8080` or the Fly hostname. `DEMO_KEY` is the local value above, or the Fly secret. Agent keys and session tokens come from `GET /demo/personas` with `X-Demo-Key`. They are not written to disk.
 
 ```bash
 curl -sS "$BASE/healthz"
@@ -189,7 +153,7 @@ fly mpg proxy <cluster-id>
 That listens on `127.0.0.1:16380`. Take the user, password, and database from the `DATABASE_URL` that attach printed, and point the host at the proxy:
 
 ```bash
-DATABASE_URL='postgres://USER:PASSWORD@127.0.0.1:16380/DATABASE?sslmode=disable' go run ./cmd/seed
+DEMO_KEY='the-fly-demo-key' DATABASE_URL='postgres://USER:PASSWORD@127.0.0.1:16380/DATABASE?sslmode=disable' go run ./cmd/seed
 ```
 
 The developer-plan database pauses after 15 minutes with no connections. The process retries its first connection for about 90 seconds so a cold start can wake it. `/healthz` does not pass until that connection works. `fly.toml` gives the check two minutes of grace for that wake.
