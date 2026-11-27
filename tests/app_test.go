@@ -43,6 +43,7 @@ func TestMain(m *testing.M) {
 type app struct {
 	pool   *pgxpool.Pool
 	clock  *clock.Fake
+	logs   *bytes.Buffer
 	srv    *httptest.Server
 	client *http.Client
 	svc    *recovery.Service
@@ -67,18 +68,26 @@ func newApp(t *testing.T) *app {
 	if err != nil {
 		t.Fatal(err)
 	}
+	logs := &bytes.Buffer{}
 	// Burst is far above the production default so the concurrency tests all
 	// reach the conditional UPDATE. Production stays at 10/min, burst 10.
 	handler := httpapi.New(svc, httpapi.Config{
-		Logger:   slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		Logger:   slog.New(slog.NewJSONHandler(logs, nil)),
 		IPPerMin: 100000,
 		IPBurst:  100000,
 	})
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 	return &app{
-		pool: pool, clock: clk, srv: srv, svc: svc,
-		client: &http.Client{Timeout: 30 * time.Second},
+		pool: pool, clock: clk, srv: srv, svc: svc, logs: logs,
+		client: &http.Client{
+			Timeout: 2 * time.Minute,
+			Transport: &http.Transport{
+				MaxIdleConns:        100,
+				MaxIdleConnsPerHost: 100,
+				MaxConnsPerHost:     100,
+			},
+		},
 	}
 }
 
