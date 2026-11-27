@@ -1,0 +1,4 @@
+.git
+.demo.env
+bin
+*.out

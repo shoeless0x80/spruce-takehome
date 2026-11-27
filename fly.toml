@@ -1,0 +1,33 @@
+# Change app to a name that is free in your Fly org before the first deploy.
+app = "spruce-recovery-demo"
+primary_region = "lax"
+
+[build]
+
+# The in-memory IP limiter lives in this process. Fly autostart does not
+# create extra machines; it only starts machines that already exist.
+# Keep the count at 1 (`fly scale count 1`). A second machine would grant
+# a second rate-limit budget.
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  # Startup retries a paused developer-plan database for up to 90s before it
+  # listens. The grace period has to cover that wake, or Fly marks the
+  # machine unhealthy and stops it.
+  [[http_service.checks]]
+    grace_period = "120s"
+    interval = "15s"
+    timeout = "5s"
+    method = "GET"
+    path = "/healthz"
+
+[[vm]]
+  # argon2id asks for 19 MiB. 256 MiB is tight once the runtime and a request
+  # overlap; 512 MiB leaves room for one recovery completion.
+  memory = "512mb"
+  cpu_kind = "shared"
+  cpus = 1
