@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Set a new password</title>
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body data-page="recover">
+<main>
+<h1>Set a new password</h1>
+<div id="status" role="status"></div>
+<form id="form">
+<label>SMS code <input name="sms" inputmode="numeric" autocomplete="one-time-code" maxlength="8" required></label>
+<label>New password <input name="password" type="password" autocomplete="new-password" required></label>
+<label>Confirm <input name="confirm" type="password" autocomplete="new-password" required></label>
+<button type="submit">Change password</button>
+</form>
+</main>
+<script src="/assets/app.js" defer></script>
+</body>
+</html>

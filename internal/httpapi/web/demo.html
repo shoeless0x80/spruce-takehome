@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recovery demo</title>
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body data-page="demo">
+<main>
+<p class="banner">DEMO ONLY</p>
+<p>Fake accounts. Keys stay in this page and are not saved.</p>
+<section>
+<h2>Support agent</h2>
+<label>Agent API key <input id="agent-key" type="password" autocomplete="off"></label>
+<label>Account <select id="agent-account"></select></label>
+<label>Ticket <input id="ticket" value="DEMO-1" autocomplete="off"></label>
+<label>Reason <input id="reason" value="caller confirmed identity" autocomplete="off"></label>
+<button type="button" id="start">Start recovery</button>
+<label>Recovery id <input id="senior-id" autocomplete="off"></label>
+<button type="button" id="senior-approve">Approve</button>
+<pre id="agent-out"></pre>
+</section>
+<section>
+<h2>Clinic admin</h2>
+<label>Session token <input id="session" type="password" autocomplete="off"></label>
+<button type="button" id="list-pending">List pending approvals</button>
+<label>Recovery id <input id="org-id" autocomplete="off"></label>
+<button type="button" id="org-approve">Approve</button>
+<pre id="org-out"></pre>
+</section>
+<section>
+<h2>Simulated inbox and phone</h2>
+<label>Demo key <input id="demo-key" type="password" autocomplete="off"></label>
+<button type="button" id="load-accounts">Load accounts</button>
+<label>Account <select id="inbox-account"></select></label>
+<button type="button" id="refresh">Refresh</button>
+<div id="inbox"></div>
+</section>
+</main>
+<script src="/assets/app.js" defer></script>
+</body>
+</html>

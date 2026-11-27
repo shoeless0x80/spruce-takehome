@@ -31,6 +31,51 @@ The compose app runs with `ENV=dev`, so a missing `RECOVERY_HMAC_KEY` becomes a 
 
 Seed data is fake: `@example.test` addresses and `555` phone numbers. Re-running seed deletes only those fixed demo ids.
 
+## Demo
+
+Browser, at `http://localhost:8080` after `docker compose up --build` and `make seed`. Paste values from `.demo.env`. The demo key for compose is `local-demo-key-not-for-production`. Nothing you type is stored or put in the URL.
+
+1. Open `/demo`. Paste the demo key, click Load accounts, and paste `AGENT_KEY`.
+2. Choose the patient row (`***-***-0100`) and click Start recovery. The response shows a masked contact and a recovery id.
+3. Choose that same patient, click Refresh, and open the recovery link on the email row.
+4. Type the SMS code from the phone row and a new password twice (at least 12 characters, and not `initial-password-1`). The page confirms the password changed.
+5. Submit that same page again. The response is `invalid_or_expired`.
+6. On `/demo`, start a recovery for the org admin ending in `0101`. Paste `COADMIN_B_SESSION` and click Approve on that recovery id. Refresh the inbox: the email link and the SMS code show up after the approval.
+
+```bash
+make test
+make demo
+```
+
+`$BASE` is `http://localhost:8080`. Source `.demo.env` first. For the first two attacks, `$TOKEN` and `$SMS` are the email token and SMS code of a recovery you just started (the outbox, or the inbox panel). Each line prints a status.
+
+```bash
+# Replay. Expected: 400
+curl -sS -o /dev/null -w "%{http_code}\n" -X POST "$BASE/v1/recoveries/complete" \
+  -H 'Content-Type: application/json' \
+  -d "{\"token\":\"$TOKEN\",\"sms_code\":\"$SMS\",\"new_password\":\"correct-horse-battery\"}"
+
+# Five wrong codes, then the real one. Expected: 400 each time.
+for i in 1 2 3 4 5; do
+  curl -sS -o /dev/null -w "%{http_code}\n" -X POST "$BASE/v1/recoveries/complete" \
+    -H 'Content-Type: application/json' \
+    -d "{\"token\":\"$TOKEN\",\"sms_code\":\"00000000\",\"new_password\":\"correct-horse-battery\"}"
+done
+curl -sS -o /dev/null -w "%{http_code}\n" -X POST "$BASE/v1/recoveries/complete" \
+  -H 'Content-Type: application/json' \
+  -d "{\"token\":\"$TOKEN\",\"sms_code\":\"$SMS\",\"new_password\":\"correct-horse-battery\"}"
+
+# Agent picks the destination. Expected: 400
+curl -sS -o /dev/null -w "%{http_code}\n" -X POST "$BASE/v1/support/recoveries" \
+  -H "Authorization: Bearer $AGENT_KEY" -H 'Content-Type: application/json' \
+  -d "{\"account_id\":\"$PATIENT_ID\",\"ticket_id\":\"T-9\",\"reason\":\"redirect\",\"verification_performed\":[],\"email\":\"evil@example.test\"}"
+
+# Agent recovers their own linked account. Expected: 403
+curl -sS -o /dev/null -w "%{http_code}\n" -X POST "$BASE/v1/support/recoveries" \
+  -H "Authorization: Bearer $LINKED_AGENT_KEY" -H 'Content-Type: application/json' \
+  -d "{\"account_id\":\"$PATIENT_ID\",\"ticket_id\":\"T-own\",\"reason\":\"self\",\"verification_performed\":[\"name\"]}"
+```
+
 ## Public URL
 
 This workspace has not been deployed. After the Fly commands below, the app is at:
@@ -103,7 +148,7 @@ An account with no phone (`CLINICIAN_NO_PHONE_ID`) returns `422 {"status":"needs
 
 ## A public recovery demo is attack surface
 
-`/demo/outbox` returns the email token, the SMS code, and the cancel link. That is enough to take over any seeded account. The route exists only when `DEMO_MODE=true`. With the flag off it is not registered. The request must send `X-Demo-Key`, compared as SHA-256 digests so a short guess does not return early. The response is limited to the `account_id` query. Completing a recovery is still limited per IP, in this process only, and five wrong codes lock that recovery.
+`/demo/outbox` returns the email token, the SMS code, and the cancel link. That is enough to take over any seeded account. `/demo`, `/demo/accounts`, and `/demo/outbox` are registered only when `DEMO_MODE=true`. With the flag off those paths are not registered. The request must send `X-Demo-Key`, compared as SHA-256 digests so a short guess does not return early. The response is limited to the `account_id` query. Completing a recovery is still limited per IP, in this process only, and five wrong codes lock that recovery.
 
 Do not put real patients, real staff, or a real `RECOVERY_HMAC_KEY` behind a published demo key. The local key above is for compose. On Fly, set a different `DEMO_KEY` and treat anyone who has it as able to read the fake outbox.
 

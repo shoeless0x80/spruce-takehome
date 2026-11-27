@@ -175,6 +175,45 @@ func ListOtherOrgAdmins(ctx context.Context, q Querier, orgID, excludeAccountID 
 	return out, rows.Err()
 }
 
+// DemoPatientID is the fixed fake patient created by cmd/seed.
+// The demo account list uses these ids and no others.
+const DemoPatientID = "33333333-3333-4333-8333-aaaaaaaaaaa1"
+
+// demoAccountIDs match cmd/seed. Keep them together: the dropdown must name
+// the fake rows only, and this query must not grow to "every account".
+var demoAccountIDs = []string{
+	"11111111-1111-4111-8111-aaaaaaaaaaa1",
+	"11111111-1111-4111-8111-aaaaaaaaaaa2",
+	"11111111-1111-4111-8111-ccccccccccc1",
+	"11111111-1111-4111-8111-ccccccccccc2",
+	"22222222-2222-4222-8222-aaaaaaaaaaa1",
+	DemoPatientID,
+}
+
+// ListDemoAccounts reads id, role, and contact for the seed rows.
+// It does not select password_hash or any token column.
+func ListDemoAccounts(ctx context.Context, q Querier) ([]Account, error) {
+	rows, err := q.Query(ctx, `
+		SELECT id, role, email, phone
+		FROM accounts
+		WHERE id::text = ANY($1)
+		ORDER BY id
+	`, demoAccountIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]Account, 0)
+	for rows.Next() {
+		var a Account
+		if err := rows.Scan(&a.ID, &a.Role, &a.Email, &a.Phone); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
 // UpdatePassword sets the PHC string, bumps credential_version, and starts the hold.
 // Every existing session row keeps its old version and stops matching.
 func UpdatePassword(ctx context.Context, q Querier, accountID, passwordHash string, holdUntil time.Time) (int, error) {

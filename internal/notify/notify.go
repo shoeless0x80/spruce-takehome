@@ -22,6 +22,7 @@ type Message struct {
 	Body        string
 	Token       string
 	Code        string
+	RecoverURL  string
 	CancelURL   string
 	CancelToken string
 }
@@ -43,6 +44,7 @@ func (Outbox) Send(ctx context.Context, q store.Querier, ts time.Time, msg Messa
 		Message:     msg.Body,
 		Token:       msg.Token,
 		Code:        msg.Code,
+		RecoverURL:  msg.RecoverURL,
 		CancelURL:   msg.CancelURL,
 		CancelToken: msg.CancelToken,
 	})
@@ -58,6 +60,7 @@ type outboxPayload struct {
 	Message     string `json:"message"`
 	Token       string `json:"token,omitempty"`
 	Code        string `json:"code,omitempty"`
+	RecoverURL  string `json:"recover_url,omitempty"`
 	CancelURL   string `json:"cancel_url,omitempty"`
 	CancelToken string `json:"cancel_token,omitempty"`
 }

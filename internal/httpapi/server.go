@@ -59,8 +59,16 @@ func New(svc *recovery.Service, cfg Config) http.Handler {
 	mux.HandleFunc("POST /v1/recoveries/complete", s.complete)
 	mux.HandleFunc("POST /v1/recoveries/cancel", s.cancel)
 	mux.HandleFunc("PATCH /v1/accounts/me/contact", s.contact)
+	// The holder pages are the links in the email. They are always registered.
+	// The token stays in the URL fragment and is not part of this request.
+	mux.HandleFunc("GET /recover", s.html("recover.html"))
+	mux.HandleFunc("GET /cancel", s.html("cancel.html"))
+	mux.HandleFunc("GET /assets/app.js", s.asset("app.js", "text/javascript; charset=utf-8"))
+	mux.HandleFunc("GET /assets/app.css", s.asset("app.css", "text/css; charset=utf-8"))
 	if cfg.DemoMode {
 		mux.HandleFunc("GET /demo/outbox", s.demoOutbox)
+		mux.HandleFunc("GET /demo/accounts", s.demoAccounts)
+		mux.HandleFunc("GET /demo", s.html("demo.html"))
 	}
 	return s.logRequests(mux)
 }
@@ -77,9 +85,10 @@ type server struct {
 func (s *server) logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Method, path, and status only. Never the body, the Authorization
-		// header, or the query string. Tokens arrive in bodies. A cancel link
-		// keeps its secret in the URL fragment, which is not sent, and the
-		// query is still omitted so a later change cannot put one in the log.
+		// header, or the query string. Tokens arrive in bodies. The recovery
+		// and cancel links keep their secret in the URL fragment, which is
+		// not sent, and the query is still omitted so a later change cannot
+		// put one in the log.
 		start := time.Now()
 		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(sw, r)
@@ -265,8 +274,7 @@ func (s *server) contact(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) demoOutbox(w http.ResponseWriter, r *http.Request) {
-	// Hash both sides so a short guess does not return on length.
-	if !security.HashEqualString(s.demoKey, r.Header.Get("X-Demo-Key")) {
+	if !s.demoKeyOK(r) {
 		writeError(w, recovery.ErrUnauthorized)
 		return
 	}
@@ -287,6 +295,33 @@ func (s *server) demoOutbox(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"messages": out})
+}
+
+func (s *server) demoAccounts(w http.ResponseWriter, r *http.Request) {
+	if !s.demoKeyOK(r) {
+		writeError(w, recovery.ErrUnauthorized)
+		return
+	}
+	rows, err := s.svc.ListDemoAccounts(r.Context())
+	if err != nil {
+		s.fail(w, "demo_accounts", err)
+		return
+	}
+	out := make([]map[string]string, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, map[string]string{
+			"id":           row.ID,
+			"role":         row.Role,
+			"masked_email": row.MaskedEmail,
+			"masked_phone": row.MaskedPhone,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"accounts": out})
+}
+
+// demoKeyOK hashes both sides so a short guess does not return on length.
+func (s *server) demoKeyOK(r *http.Request) bool {
+	return security.HashEqualString(s.demoKey, r.Header.Get("X-Demo-Key"))
 }
 
 func (s *server) fail(w http.ResponseWriter, op string, err error) {

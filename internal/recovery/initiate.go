@@ -237,19 +237,23 @@ func requiredApprover(ctx context.Context, q store.Querier, acct store.Account) 
 }
 
 func (s *Service) notifyInitiated(ctx context.Context, q store.Querier, acct store.Account, ticket, status, approver, emailToken, smsCode, cancelPlain string) error {
-	cancelURL := s.cancelURL(cancelPlain)
+	cancelURL := s.publicURL("/cancel", "ct", cancelPlain)
 	if status == "pending" {
-		body := fmt.Sprintf("Spruce Support started a recovery for your account (ticket %s). Not you? Cancel: %s", ticket, cancelURL)
+		// The continue link carries the email token. It goes to email only.
+		// The SMS already carries the code; putting the link there would hand both factors to one channel.
+		recoverURL := s.publicURL("/recover", "t", emailToken)
+		emailBody := fmt.Sprintf("Spruce Support started a recovery for your account (ticket %s). Continue: %s Not you? Cancel: %s", ticket, recoverURL, cancelURL)
+		smsBody := fmt.Sprintf("Spruce Support started a recovery for your account (ticket %s). Not you? Cancel: %s", ticket, cancelURL)
 		if err := s.send(ctx, q, notify.Message{
 			Channel: "email", Destination: acct.Email, Template: "recovery_started",
-			AccountID: acct.ID, TicketID: ticket, Body: body,
-			Token: emailToken, CancelURL: cancelURL, CancelToken: cancelPlain,
+			AccountID: acct.ID, TicketID: ticket, Body: emailBody,
+			Token: emailToken, RecoverURL: recoverURL, CancelURL: cancelURL, CancelToken: cancelPlain,
 		}); err != nil {
 			return err
 		}
 		if err := s.send(ctx, q, notify.Message{
 			Channel: "sms", Destination: *acct.Phone, Template: "recovery_started",
-			AccountID: acct.ID, TicketID: ticket, Body: body,
+			AccountID: acct.ID, TicketID: ticket, Body: smsBody,
 			Code: smsCode, CancelURL: cancelURL, CancelToken: cancelPlain,
 		}); err != nil {
 			return err
@@ -305,12 +309,12 @@ func (s *Service) send(ctx context.Context, q store.Querier, msg notify.Message)
 	return s.notify.Send(ctx, q, s.now(), msg)
 }
 
-// cancelURL is built from the configured public origin. The request Host is
+// publicURL is built from the configured public origin. The request Host is
 // not used: a caller who can set Host could otherwise plant their own domain
-// in the "not you?" link. The token is in the fragment so it is not sent back
-// to us on the next request and does not land in an access log as a query.
-func (s *Service) cancelURL(token string) string {
-	return s.cfg.PublicBaseURL + "/v1/recoveries/cancel#ct=" + url.QueryEscape(token)
+// in the link. The secret is in the fragment, so the browser does not send it
+// on the next request and it does not land in an access log as a query.
+func (s *Service) publicURL(path, key, token string) string {
+	return s.cfg.PublicBaseURL + path + "#" + key + "=" + url.QueryEscape(token)
 }
 
 func (s *Service) audit(ctx context.Context, q store.Querier, e audit.Entry) error {
