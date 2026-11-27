@@ -43,6 +43,8 @@ type Recovery struct {
 	Attempts          int
 	ExpiresAt         time.Time
 	CreatedAt         time.Time
+	LostChannel       *string
+	NotBefore         *time.Time
 	Email             string
 	Phone             *string
 	OrgID             *string
@@ -65,6 +67,8 @@ type NewRecovery struct {
 	Status           string
 	ExpiresAt        time.Time
 	CreatedAt        time.Time
+	LostChannel      *string
+	NotBefore        *time.Time
 }
 
 func InsertOrg(ctx context.Context, q Querier, id, name string) error {

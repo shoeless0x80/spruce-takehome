@@ -25,6 +25,7 @@ type InitiateInput struct {
 	TicketID     string
 	Reason       string
 	Verification []string
+	LostChannel  string
 }
 
 // Initiated is safe to show to an agent. It has no token, code, or full contact.
@@ -41,6 +42,7 @@ type Initiated struct {
 func (s *Service) Initiate(ctx context.Context, in InitiateInput) (Initiated, error) {
 	in.TicketID = strings.TrimSpace(in.TicketID)
 	in.Reason = strings.TrimSpace(in.Reason)
+	in.LostChannel = strings.TrimSpace(in.LostChannel)
 	if err := validateInitiate(in); err != nil {
 		return Initiated{}, err
 	}
@@ -56,10 +58,14 @@ func (s *Service) Initiate(ctx context.Context, in InitiateInput) (Initiated, er
 	if err != nil {
 		return Initiated{}, err
 	}
-	// No phone means the two-channel flow is impossible. Do not fall back to
-	// email alone. That would be a weaker recovery than the one we promised.
+	// No phone on file is the lost-phone case: the token can only go to email.
+	// An explicit lost email with no phone has nowhere left to send it.
+	lost := in.LostChannel
 	if !hasPhone(acct.Phone) {
-		return Initiated{}, ErrNeedsEscalation
+		if lost == "email" {
+			return Initiated{}, ErrNeedsEscalation
+		}
+		lost = "phone"
 	}
 
 	tx, err := s.store.Begin(ctx)
@@ -114,7 +120,7 @@ func (s *Service) Initiate(ctx context.Context, in InitiateInput) (Initiated, er
 		return Initiated{}, ErrAccountCooldown
 	}
 
-	approver, err := requiredApprover(ctx, tx, acct)
+	approver, err := requiredApprover(ctx, tx, acct, lost != "")
 	if err != nil {
 		return Initiated{}, err
 	}
@@ -130,6 +136,7 @@ func (s *Service) Initiate(ctx context.Context, in InitiateInput) (Initiated, er
 
 	status := "pending_approval"
 	expires := now.Add(s.cfg.ApprovalTTL)
+	var notBefore *time.Time
 	var emailPlain string
 	var emailHash, smsMAC []byte
 	var smsCode string
@@ -137,16 +144,28 @@ func (s *Service) Initiate(ctx context.Context, in InitiateInput) (Initiated, er
 		// Secrets are issued only once the recovery is actually pending.
 		// An approval-gated recovery gets them at approve time, not now.
 		status = "pending"
-		expires = now.Add(s.cfg.RecoveryTTL)
-		emailPlain, emailHash, err = security.NewToken()
-		if err != nil {
-			return Initiated{}, err
+		if lost != "" {
+			// The wait is the extra factor when nobody else has to approve.
+			// The 30-minute window opens when the wait ends.
+			start := now.Add(s.cfg.LostChannelDelay)
+			notBefore = &start
+			expires = start.Add(s.cfg.RecoveryTTL)
+			emailPlain, emailHash, err = security.NewToken()
+			if err != nil {
+				return Initiated{}, err
+			}
+		} else {
+			expires = now.Add(s.cfg.RecoveryTTL)
+			emailPlain, emailHash, err = security.NewToken()
+			if err != nil {
+				return Initiated{}, err
+			}
+			smsCode, err = security.NewSMSCode()
+			if err != nil {
+				return Initiated{}, err
+			}
+			smsMAC = security.SMSMAC(s.cfg.HMACKey, recoveryID, smsCode)
 		}
-		smsCode, err = security.NewSMSCode()
-		if err != nil {
-			return Initiated{}, err
-		}
-		smsMAC = security.SMSMAC(s.cfg.HMACKey, recoveryID, smsCode)
 	}
 
 	if _, err := tx.Exec(ctx, "SAVEPOINT insert_recovery"); err != nil {
@@ -157,6 +176,7 @@ func (s *Service) Initiate(ctx context.Context, in InitiateInput) (Initiated, er
 		RequiredApprover: approver, TicketID: in.TicketID, Reason: in.Reason,
 		Verification: in.Verification, EmailTokenHash: emailHash, SMSCodeMAC: smsMAC,
 		CancelTokenHash: cancelHash, Status: status, ExpiresAt: expires, CreatedAt: now,
+		LostChannel: lostPtr(lost), NotBefore: notBefore,
 	})
 	if isActiveConflict(err) {
 		if _, err := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT insert_recovery"); err != nil {
@@ -173,20 +193,22 @@ func (s *Service) Initiate(ctx context.Context, in InitiateInput) (Initiated, er
 
 	// Reason is the agent's free-text attestation. It can contain PHI.
 	// It belongs in the audit row and nowhere in a response or a log line.
+	detail := map[string]any{
+		"ticket_id":         in.TicketID,
+		"required_approver": approver,
+		"status":            status,
+		"reason":            in.Reason,
+		"verification":      strings.Join(in.Verification, "\n"),
+	}
+	noteLost(detail, lost)
 	if err := s.audit(ctx, tx, audit.Entry{
 		TS: now, ActorType: actorAgent, ActorID: in.Agent.ID, Action: actionInitiated,
 		AccountID: strPtr(acct.ID), RecoveryID: strPtr(recoveryID),
-		Detail: map[string]any{
-			"ticket_id":         in.TicketID,
-			"required_approver": approver,
-			"status":            status,
-			"reason":            in.Reason,
-			"verification":      strings.Join(in.Verification, "\n"),
-		},
+		Detail: detail,
 	}); err != nil {
 		return Initiated{}, err
 	}
-	if err := s.notifyInitiated(ctx, tx, acct, in.TicketID, status, approver, emailPlain, smsCode, cancelPlain); err != nil {
+	if err := s.notifyInitiated(ctx, tx, acct, in.TicketID, status, approver, lost, emailPlain, smsCode, cancelPlain); err != nil {
 		return Initiated{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -196,7 +218,7 @@ func (s *Service) Initiate(ctx context.Context, in InitiateInput) (Initiated, er
 		RecoveryID:  recoveryID,
 		Status:      status,
 		MaskedEmail: security.MaskEmail(acct.Email),
-		MaskedPhone: security.MaskPhone(*acct.Phone),
+		MaskedPhone: maskedPhone(acct.Phone),
 		ExpiresAt:   expires,
 	}, nil
 }
@@ -206,6 +228,9 @@ func validateInitiate(in InitiateInput) error {
 		return ErrBadRequest
 	}
 	if !bounded(in.TicketID, 64) || !bounded(in.Reason, 500) {
+		return ErrBadRequest
+	}
+	if in.LostChannel != "" && in.LostChannel != "phone" && in.LostChannel != "email" {
 		return ErrBadRequest
 	}
 	if len(in.Verification) > 10 {
@@ -219,25 +244,39 @@ func validateInitiate(in InitiateInput) error {
 	return nil
 }
 
-func requiredApprover(ctx context.Context, q store.Querier, acct store.Account) (string, error) {
-	if acct.Role != "org_admin" {
+func requiredApprover(ctx context.Context, q store.Querier, acct store.Account, lost bool) (string, error) {
+	// A lost phone or email for a clinician or staff member needs another
+	// admin of that org. A patient waits instead. An org admin follows the
+	// same approver as a two-channel recovery of that account.
+	needsApproval := acct.Role == "org_admin" || (lost && (acct.Role == "clinician" || acct.Role == "staff"))
+	if !needsApproval {
 		return "none", nil
 	}
 	if acct.OrgID == nil {
-		return "", errors.New("org_admin account has no org")
+		return "", errors.New("account has no org")
 	}
 	n, err := store.CountOtherOrgAdmins(ctx, q, *acct.OrgID, acct.ID)
 	if err != nil {
 		return "", err
 	}
-	if n > 0 {
-		return "org_admin", nil
+	if acct.Role == "org_admin" && n == 0 {
+		return "senior_agent", nil
 	}
-	return "senior_agent", nil
+	return "org_admin", nil
 }
 
-func (s *Service) notifyInitiated(ctx context.Context, q store.Querier, acct store.Account, ticket, status, approver, emailToken, smsCode, cancelPlain string) error {
+func maskedPhone(phone *string) string {
+	if !hasPhone(phone) {
+		return "***"
+	}
+	return security.MaskPhone(*phone)
+}
+
+func (s *Service) notifyInitiated(ctx context.Context, q store.Querier, acct store.Account, ticket, status, approver, lost, emailToken, smsCode, cancelPlain string) error {
 	cancelURL := s.publicURL("/cancel", "ct", cancelPlain)
+	if lost != "" {
+		return s.notifyLostChannel(ctx, q, acct, ticket, status, approver, lost, emailToken, cancelPlain, cancelURL)
+	}
 	if status == "pending" {
 		// The continue link carries the email token. It goes to email only.
 		// The SMS already carries the code; putting the link there would hand both factors to one channel.
@@ -282,6 +321,72 @@ func (s *Service) notifyInitiated(ctx context.Context, q store.Querier, acct sto
 	}
 	// Other org admins are asked to approve. They do not get the cancel token:
 	// that capability belongs to the account holder.
+	return s.notifyOrgAdmins(ctx, q, acct, ticket, "recovery_needs_approval",
+		fmt.Sprintf("A recovery in your organization is waiting for admin approval (ticket %s).", ticket))
+}
+
+// notifyLostChannel sends the one token to the channel still on file and the
+// cancel notice to every channel on file, including the lost one. There is
+// no SMS code: a code plus the token would be two factors on one recovery
+// that only has one channel left.
+func (s *Service) notifyLostChannel(ctx context.Context, q store.Querier, acct store.Account, ticket, status, approver, lost, emailToken, cancelPlain, cancelURL string) error {
+	recoverURL := ""
+	if emailToken != "" {
+		recoverURL = s.publicURL("/recover", "t", emailToken)
+	}
+	template := "recovery_pending_approval"
+	emailBody := fmt.Sprintf("Spruce Support requested a recovery for your account (ticket %s). It will not proceed until it is approved. Not you? Cancel: %s", ticket, cancelURL)
+	smsBody := emailBody
+	var tokenOut, recoverOut string
+	if status == "pending" {
+		template = "recovery_started"
+		notice := fmt.Sprintf("Spruce Support started a recovery for your account (ticket %s). Not you? Cancel: %s", ticket, cancelURL)
+		emailBody = notice
+		smsBody = notice
+		if emailToken != "" {
+			withLink := fmt.Sprintf("Spruce Support started a recovery for your account (ticket %s). Continue: %s Not you? Cancel: %s", ticket, recoverURL, cancelURL)
+			if lost == "phone" {
+				emailBody = withLink
+				tokenOut = emailToken
+				recoverOut = recoverURL
+			} else {
+				smsBody = withLink
+			}
+		}
+	}
+	emailMsg := notify.Message{
+		Channel: "email", Destination: acct.Email, Template: template,
+		AccountID: acct.ID, TicketID: ticket, Body: emailBody,
+		CancelURL: cancelURL, CancelToken: cancelPlain,
+	}
+	if lost == "phone" {
+		emailMsg.Token = tokenOut
+		emailMsg.RecoverURL = recoverOut
+	}
+	if err := s.send(ctx, q, emailMsg); err != nil {
+		return err
+	}
+	if hasPhone(acct.Phone) {
+		smsMsg := notify.Message{
+			Channel: "sms", Destination: *acct.Phone, Template: template,
+			AccountID: acct.ID, TicketID: ticket, Body: smsBody,
+			CancelURL: cancelURL, CancelToken: cancelPlain,
+		}
+		if lost == "email" && status == "pending" && emailToken != "" {
+			smsMsg.Token = emailToken
+			smsMsg.RecoverURL = recoverURL
+		}
+		if err := s.send(ctx, q, smsMsg); err != nil {
+			return err
+		}
+	}
+	if status == "pending" {
+		return s.notifyOrgAdmins(ctx, q, acct, ticket, "recovery_started_admin",
+			fmt.Sprintf("Spruce Support started a recovery for an account in your organization (ticket %s).", ticket))
+	}
+	if approver != "org_admin" {
+		return nil
+	}
 	return s.notifyOrgAdmins(ctx, q, acct, ticket, "recovery_needs_approval",
 		fmt.Sprintf("A recovery in your organization is waiting for admin approval (ticket %s).", ticket))
 }

@@ -27,11 +27,12 @@ DEMO_KEY='<demo key>' ./scripts/demo.sh https://spruce-recovery-demo.fly.dev
 | Method | Path | Caller | Purpose |
 |---|---|---|---|
 | GET | `/healthz` | anyone | database is reachable |
-| POST | `/v1/support/recoveries` | agent | start a recovery |
+| POST | `/v1/support/recoveries` | agent | start a recovery; optional `lost_channel` of `phone` or `email` |
 | POST | `/v1/support/recoveries/{id}/approve` | senior agent | approve a sole-admin recovery |
 | GET | `/v1/org/recoveries` | org admin | list pending approvals in the caller's org |
 | POST | `/v1/org/recoveries/{id}/approve` | org admin | approve a co-admin recovery |
-| POST | `/v1/recoveries/complete` | link holder | set a new password with the email token and SMS code |
+| POST | `/v1/recoveries/{id}/confirm-session` | signed-in account | an existing session of that account satisfies a lost-channel recovery |
+| POST | `/v1/recoveries/complete` | link holder | email token plus SMS code, or the one remaining-channel token once a lost-channel recovery is open |
 | POST | `/v1/recoveries/cancel` | link holder | cancel with the cancel token |
 | PATCH | `/v1/accounts/me/contact` | signed-in user | refused during the post-recovery hold |
 | GET | `/recover` | browser | password form; token stays in the URL fragment |

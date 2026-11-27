@@ -13,6 +13,8 @@ import (
 )
 
 // Complete sets a new password if both factors verify.
+// A lost-channel recovery completes on the one remaining token, and only
+// once not_before has passed. That path does not reserve an SMS attempt.
 //
 // The order is deliberate:
 //
@@ -32,13 +34,18 @@ func (s *Service) Complete(ctx context.Context, token, smsCode, password string)
 		return PolicyError(reasons)
 	}
 
-	recoveryID, err := store.FindRecoveryByEmailToken(ctx, s.store.Pool(), security.HashToken(token))
+	recoveryID, lost, err := store.FindRecoveryByEmailToken(ctx, s.store.Pool(), security.HashToken(token))
 	if errors.Is(err, store.ErrNotFound) {
 		s.dummyCompare(smsCode)
 		return ErrInvalidOrExpired
 	}
 	if err != nil {
 		return err
+	}
+	if lost != nil {
+		// The SMS code is not a factor here. Guessing it must not burn an
+		// attempt or lock the one channel the account still has.
+		return s.completeSingle(ctx, recoveryID, *lost, password)
 	}
 
 	now := s.now()
@@ -226,6 +233,77 @@ func (s *Service) notifyCompleted(ctx context.Context, q store.Querier, acct sto
 	}
 	return s.notifyOrgAdmins(ctx, q, acct, ticket, "recovery_completed_admin",
 		fmt.Sprintf("A password in your organization was changed by account recovery (ticket %s).", ticket))
+}
+
+func (s *Service) completeSingle(ctx context.Context, recoveryID, lost, password string) error {
+	now := s.now()
+	// The read chooses 400 versus 422. The UPDATE below repeats the predicate.
+	open, err := store.SingleChannelOpen(ctx, s.store.Pool(), recoveryID, now)
+	if err != nil {
+		return err
+	}
+	if !open {
+		return ErrInvalidOrExpired
+	}
+	rec, err := store.GetRecovery(ctx, s.store.Pool(), recoveryID)
+	if err != nil {
+		return err
+	}
+	acct, err := store.GetAccount(ctx, s.store.Pool(), rec.AccountID)
+	if err != nil {
+		return err
+	}
+	if acct.PasswordHash != nil && *acct.PasswordHash != "" {
+		same, err := security.VerifyPassword(*acct.PasswordHash, password)
+		if err != nil {
+			return err
+		}
+		if same {
+			still, err := store.SingleChannelOpen(ctx, s.store.Pool(), recoveryID, s.now())
+			if err != nil {
+				return err
+			}
+			if !still {
+				return ErrInvalidOrExpired
+			}
+			return PolicyError([]string{security.ReasonSameAsCurrent})
+		}
+	}
+	phc, err := security.HashPassword(password)
+	if err != nil {
+		return err
+	}
+
+	tx, err := s.store.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	consumeAt := s.now()
+	accountID, ok, err := store.CompleteSingleChannel(ctx, tx, recoveryID, consumeAt)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrInvalidOrExpired
+	}
+	if _, err := store.UpdatePassword(ctx, tx, accountID, phc, consumeAt.Add(s.cfg.Hold)); err != nil {
+		return err
+	}
+	detail := map[string]any{"status": "completed"}
+	noteLost(detail, lost)
+	if err := s.audit(ctx, tx, audit.Entry{
+		TS: consumeAt, ActorType: actorAnonymous, ActorID: recoveryID, Action: actionCompleted,
+		AccountID: strPtr(accountID), RecoveryID: strPtr(recoveryID),
+		Detail: detail,
+	}); err != nil {
+		return err
+	}
+	if err := s.notifyCompleted(ctx, tx, acct, rec.TicketID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func (s *Service) dummyCompare(code string) {

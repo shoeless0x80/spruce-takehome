@@ -87,13 +87,77 @@ PATIENT_ID="$(printf '%s' "$RESP" | persona_field patient account_id)"
 COADMIN_A_ID="$(printf '%s' "$RESP" | persona_field coadmin_a account_id)"
 COADMIN_B_SESSION="$(printf '%s' "$RESP" | persona_field coadmin_b credential)"
 CLINICIAN_ID="$(printf '%s' "$RESP" | persona_field clinician account_id)"
-if [[ -z "$AGENT_KEY" || -z "$PATIENT_ID" || -z "$COADMIN_A_ID" || -z "$COADMIN_B_SESSION" || -z "$CLINICIAN_ID" ]]; then
+PATIENT_SESSION="$(printf '%s' "$RESP" | persona_field patient credential)"
+if [[ -z "$AGENT_KEY" || -z "$PATIENT_ID" || -z "$COADMIN_A_ID" || -z "$COADMIN_B_SESSION" || -z "$CLINICIAN_ID" || -z "$PATIENT_SESSION" ]]; then
   die "personas response was missing a credential"
 fi
 
 section "health"
 req GET "$BASE/healthz"
 expect 200 "healthz"
+
+section "lost phone: clinician, org admin approves, email link only"
+req POST "$BASE/v1/support/recoveries" \
+  -H "Authorization: Bearer $AGENT_KEY" \
+  -H 'Content-Type: application/json' \
+  --data "{\"account_id\":\"$CLINICIAN_ID\",\"ticket_id\":\"DEMO-LOST-1\",\"reason\":\"demo clinician lost phone\",\"verification_performed\":[\"name\"],\"lost_channel\":\"phone\"}"
+expect 200 "initiate clinician lost phone"
+if [[ "$(json_get "$RESP" status)" != "pending_approval" ]]; then
+  die "clinician lost phone status: $RESP"
+fi
+ok "waits for an org admin"
+LOST_RID="$(json_get "$RESP" recovery_id)"
+req GET "$BASE/demo/outbox?account_id=$CLINICIAN_ID" -H "X-Demo-Key: $DEMO_KEY"
+expect 200 "clinician outbox before approval"
+if [[ -n "$(printf '%s' "$RESP" | pick token)" || -n "$(printf '%s' "$RESP" | pick code)" ]]; then
+  die "secrets were sent before approval"
+fi
+ok "no token before approval"
+req POST "$BASE/v1/org/recoveries/$LOST_RID/approve" \
+  -H "Authorization: Bearer $COADMIN_B_SESSION"
+expect 200 "org admin approved lost phone"
+req GET "$BASE/demo/outbox?account_id=$CLINICIAN_ID" -H "X-Demo-Key: $DEMO_KEY"
+expect 200 "clinician outbox after approval"
+LTOKEN="$(printf '%s' "$RESP" | pick token)"
+LCODE="$(printf '%s' "$RESP" | pick code)"
+if [[ -z "$LTOKEN" || -n "$LCODE" ]]; then
+  die "want the email token and no SMS code"
+fi
+ok "email link only"
+req POST "$BASE/v1/recoveries/complete" \
+  -H 'Content-Type: application/json' \
+  --data "{\"token\":\"$LTOKEN\",\"sms_code\":\"\",\"new_password\":\"correct-horse-battery\"}"
+expect 200 "clinician completed with the email link"
+
+section "lost phone: patient waits, then an existing session"
+req POST "$BASE/v1/support/recoveries" \
+  -H "Authorization: Bearer $AGENT_KEY" \
+  -H 'Content-Type: application/json' \
+  --data "{\"account_id\":\"$PATIENT_ID\",\"ticket_id\":\"DEMO-LOST-2\",\"reason\":\"demo patient lost phone\",\"verification_performed\":[\"name\"],\"lost_channel\":\"phone\"}"
+expect 200 "initiate patient lost phone"
+if [[ "$(json_get "$RESP" status)" != "pending" ]]; then
+  die "patient lost phone status: $RESP"
+fi
+ok "patient recovery is pending through the wait"
+PRID="$(json_get "$RESP" recovery_id)"
+req GET "$BASE/demo/outbox?account_id=$PATIENT_ID" -H "X-Demo-Key: $DEMO_KEY"
+expect 200 "patient lost-phone outbox"
+PTOKEN="$(printf '%s' "$RESP" | pick token)"
+PCODE="$(printf '%s' "$RESP" | pick code)"
+if [[ -z "$PTOKEN" || -n "$PCODE" ]]; then
+  die "want the email token and no SMS code"
+fi
+req POST "$BASE/v1/recoveries/complete" \
+  -H 'Content-Type: application/json' \
+  --data "{\"token\":\"$PTOKEN\",\"sms_code\":\"\",\"new_password\":\"river-stone-lantern\"}"
+expect 400 "complete during the wait rejected"
+req POST "$BASE/v1/recoveries/$PRID/confirm-session" \
+  -H "Authorization: Bearer $PATIENT_SESSION"
+expect 200 "existing session confirmed"
+req POST "$BASE/v1/recoveries/complete" \
+  -H 'Content-Type: application/json' \
+  --data "{\"token\":\"$PTOKEN\",\"sms_code\":\"\",\"new_password\":\"river-stone-lantern\"}"
+expect 200 "patient completed after the existing session confirmed"
 
 section "happy path: patient recovery"
 req POST "$BASE/v1/support/recoveries" \
@@ -160,6 +224,9 @@ req POST "$BASE/v1/recoveries/complete" \
 expect 200 "co-admin recovery completed"
 
 section "attack: brute force the SMS code"
+# Completing is limited to 10 requests a minute per IP. The scenes above
+# use part of that burst, so wait for it to refill before the guesses.
+sleep 20
 req POST "$BASE/v1/support/recoveries" \
   -H "Authorization: Bearer $AGENT_KEY" \
   -H 'Content-Type: application/json' \

@@ -100,7 +100,9 @@ func TestAccountWithoutPhone_RequiresEscalation(t *testing.T) {
 	a := newApp(t)
 	accountID := a.addPatient(t, nil)
 	_, key := a.addAgent(t, "agent", nil)
-	status, body := a.do(t, http.MethodPost, "/v1/support/recoveries", key, initiateBody(accountID))
+	bodyIn := initiateBody(accountID)
+	bodyIn["lost_channel"] = "email"
+	status, body := a.do(t, http.MethodPost, "/v1/support/recoveries", key, bodyIn)
 	mustStatus(t, status, body, http.StatusUnprocessableEntity)
 	var got map[string]string
 	if err := json.Unmarshal(body, &got); err != nil {

@@ -79,17 +79,20 @@ func InsertRecovery(ctx context.Context, q Querier, r NewRecovery) error {
 			id, account_id, initiated_by, required_approver,
 			ticket_id, reason, verification_performed,
 			email_token_hash, sms_code_mac, cancel_token_hash,
-			status, attempts, expires_at, created_at
+			status, attempts, expires_at, created_at,
+			lost_channel, not_before
 		) VALUES (
 			$1, $2, $3, $4,
 			$5, $6, $7,
 			$8, $9, $10,
-			$11, 0, $12, $13
+			$11, 0, $12, $13,
+			$14, $15
 		)
 	`, r.ID, r.AccountID, r.InitiatedBy, r.RequiredApprover,
 		r.TicketID, r.Reason, verification,
 		r.EmailTokenHash, r.SMSCodeMAC, r.CancelTokenHash,
-		r.Status, r.ExpiresAt, r.CreatedAt)
+		r.Status, r.ExpiresAt, r.CreatedAt,
+		r.LostChannel, r.NotBefore)
 	return err
 }
 
@@ -99,6 +102,7 @@ func GetRecovery(ctx context.Context, q Querier, id string) (Recovery, error) {
 		SELECT r.id, r.account_id, r.initiated_by, r.required_approver,
 		       r.approved_by_agent, r.approved_by_account,
 		       r.ticket_id, r.status, r.attempts, r.expires_at, r.created_at,
+		       r.lost_channel, r.not_before,
 		       a.email, a.phone, a.org_id, a.role, a.credential_version
 		FROM recoveries r
 		JOIN accounts a ON a.id = r.account_id
@@ -107,6 +111,7 @@ func GetRecovery(ctx context.Context, q Querier, id string) (Recovery, error) {
 		&r.ID, &r.AccountID, &r.InitiatedBy, &r.RequiredApprover,
 		&r.ApprovedByAgent, &r.ApprovedByAccount,
 		&r.TicketID, &r.Status, &r.Attempts, &r.ExpiresAt, &r.CreatedAt,
+		&r.LostChannel, &r.NotBefore,
 		&r.Email, &r.Phone, &r.OrgID, &r.Role, &r.CredentialVersion,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -115,17 +120,22 @@ func GetRecovery(ctx context.Context, q Querier, id string) (Recovery, error) {
 	return r, err
 }
 
-// FindRecoveryByEmailToken returns only the id. The SMS MAC is returned later,
+// FindRecoveryByEmailToken returns the id and, when this recovery is
+// single-channel, which channel was lost. The SMS MAC is returned later,
 // by the reserve UPDATE, so a lookup alone cannot feed a comparison.
-func FindRecoveryByEmailToken(ctx context.Context, q Querier, tokenHash []byte) (string, error) {
+func FindRecoveryByEmailToken(ctx context.Context, q Querier, tokenHash []byte) (string, *string, error) {
 	var id string
+	var lost *string
 	err := q.QueryRow(ctx, `
-		SELECT id FROM recoveries WHERE email_token_hash = $1
-	`, tokenHash).Scan(&id)
+		SELECT id, lost_channel FROM recoveries WHERE email_token_hash = $1
+	`, tokenHash).Scan(&id, &lost)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", ErrNotFound
+		return "", nil, ErrNotFound
 	}
-	return id, err
+	if err != nil {
+		return "", nil, err
+	}
+	return id, lost, nil
 }
 
 // ReserveAttempt burns one guess slot before the caller is allowed to compare the code.
@@ -136,6 +146,8 @@ func ReserveAttempt(ctx context.Context, q Querier, id string, max int, now time
 		SET attempts = attempts + 1
 		WHERE id = $1
 		  AND status = 'pending'
+		  AND lost_channel IS NULL
+		  AND sms_code_mac IS NOT NULL
 		  AND attempts < $2
 		  AND expires_at > $3
 		RETURNING attempts, sms_code_mac
@@ -154,7 +166,7 @@ func LockRecovery(ctx context.Context, q Querier, id string, now time.Time) (acc
 	err = q.QueryRow(ctx, `
 		UPDATE recoveries
 		SET status = 'locked', closed_at = $2
-		WHERE id = $1 AND status = 'pending'
+		WHERE id = $1 AND status = 'pending' AND lost_channel IS NULL
 		RETURNING account_id
 	`, id, now).Scan(&accountID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -184,13 +196,16 @@ func RefundAttempt(ctx context.Context, q Querier, id string, now time.Time) (bo
 	return tag.RowsAffected() == 1, nil
 }
 
-// CompleteRecovery is the only pending -> completed transition.
+// CompleteRecovery is the two-channel pending -> completed transition.
+// lost_channel IS NULL keeps a single-channel row, which has no SMS factor,
+// from completing here without its not_before check.
 func CompleteRecovery(ctx context.Context, q Querier, id string, now time.Time) (accountID string, ok bool, err error) {
 	err = q.QueryRow(ctx, `
 		UPDATE recoveries
 		SET status = 'completed', completed_at = $2, closed_at = $2
 		WHERE id = $1
 		  AND status = 'pending'
+		  AND lost_channel IS NULL
 		  AND expires_at > $2
 		RETURNING account_id
 	`, id, now).Scan(&accountID)
@@ -205,24 +220,25 @@ func CompleteRecovery(ctx context.Context, q Querier, id string, now time.Time) 
 
 // ApproveBySenior is pending_approval -> pending for a senior who is not the initiator
 // and whose linked account is not the subject. expires_at > now is in the WHERE.
-func ApproveBySenior(ctx context.Context, q Querier, id, agentID string, linkedAccountID *string, emailHash, smsMAC, cancelHash []byte, now, expires time.Time) (accountID, ticketID string, ok bool, err error) {
+func ApproveBySenior(ctx context.Context, q Querier, id, agentID string, linkedAccountID *string, emailHash, smsMAC, cancelHash []byte, now time.Time, notBefore *time.Time, expires time.Time) (accountID, ticketID string, ok bool, err error) {
 	err = q.QueryRow(ctx, `
 		UPDATE recoveries
 		SET status = 'pending',
 		    approved_by_agent = $2,
 		    approved_at = $3,
-		    expires_at = $4,
-		    email_token_hash = $5,
-		    sms_code_mac = $6,
-		    cancel_token_hash = $7
+		    not_before = $4,
+		    expires_at = $5,
+		    email_token_hash = $6,
+		    sms_code_mac = $7,
+		    cancel_token_hash = $8
 		WHERE id = $1
 		  AND status = 'pending_approval'
 		  AND required_approver = 'senior_agent'
 		  AND initiated_by <> $2
 		  AND expires_at > $3
-		  AND ($8::uuid IS NULL OR account_id <> $8::uuid)
+		  AND ($9::uuid IS NULL OR account_id <> $9::uuid)
 		RETURNING account_id, ticket_id
-	`, id, agentID, now, expires, emailHash, smsMAC, cancelHash, linkedAccountID).Scan(&accountID, &ticketID)
+	`, id, agentID, now, notBefore, expires, emailHash, smsMAC, cancelHash, linkedAccountID).Scan(&accountID, &ticketID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", false, nil
 	}
@@ -234,16 +250,17 @@ func ApproveBySenior(ctx context.Context, q Querier, id, agentID string, linkedA
 
 // ApproveByOrgAdmin is the same transition for an org admin of the subject's org,
 // who is not the subject. expires_at > now is in the WHERE.
-func ApproveByOrgAdmin(ctx context.Context, q Querier, id, approverID, orgID string, emailHash, smsMAC, cancelHash []byte, now, expires time.Time) (accountID, ticketID string, ok bool, err error) {
+func ApproveByOrgAdmin(ctx context.Context, q Querier, id, approverID, orgID string, emailHash, smsMAC, cancelHash []byte, now time.Time, notBefore *time.Time, expires time.Time) (accountID, ticketID string, ok bool, err error) {
 	err = q.QueryRow(ctx, `
 		UPDATE recoveries
 		SET status = 'pending',
 		    approved_by_account = $2,
 		    approved_at = $3,
-		    expires_at = $4,
-		    email_token_hash = $5,
-		    sms_code_mac = $6,
-		    cancel_token_hash = $7
+		    not_before = $4,
+		    expires_at = $5,
+		    email_token_hash = $6,
+		    sms_code_mac = $7,
+		    cancel_token_hash = $8
 		WHERE id = $1
 		  AND status = 'pending_approval'
 		  AND required_approver = 'org_admin'
@@ -251,10 +268,10 @@ func ApproveByOrgAdmin(ctx context.Context, q Querier, id, approverID, orgID str
 		  AND account_id <> $2
 		  AND EXISTS (
 		      SELECT 1 FROM accounts a
-		      WHERE a.id = recoveries.account_id AND a.org_id = $8
+		      WHERE a.id = recoveries.account_id AND a.org_id = $9
 		  )
 		RETURNING account_id, ticket_id
-	`, id, approverID, now, expires, emailHash, smsMAC, cancelHash, orgID).Scan(&accountID, &ticketID)
+	`, id, approverID, now, notBefore, expires, emailHash, smsMAC, cancelHash, orgID).Scan(&accountID, &ticketID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", false, nil
 	}
@@ -317,4 +334,94 @@ func CancelByTokenHash(ctx context.Context, q Querier, tokenHash []byte, now tim
 		return "", "", false, err
 	}
 	return id, accountID, true, nil
+}
+
+// SingleChannelOpen is the pre-read for a 422. The complete UPDATE repeats it.
+func SingleChannelOpen(ctx context.Context, q Querier, id string, now time.Time) (bool, error) {
+	var open bool
+	err := q.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM recoveries
+			WHERE id = $1
+			  AND lost_channel IS NOT NULL
+			  AND status = 'pending'
+			  AND not_before <= $2
+			  AND expires_at > $2
+		)
+	`, id, now).Scan(&open)
+	return open, err
+}
+
+// CompleteSingleChannel consumes a lost-channel recovery with the one token.
+// The wait, the approval, or the session confirmation has to have already
+// moved not_before to a time at or before now. expires_at is that moment
+// plus the recovery TTL, so the window is the same length as a two-channel one.
+func CompleteSingleChannel(ctx context.Context, q Querier, id string, now time.Time) (accountID string, ok bool, err error) {
+	err = q.QueryRow(ctx, `
+		UPDATE recoveries
+		SET status = 'completed', completed_at = $2, closed_at = $2
+		WHERE id = $1
+		  AND lost_channel IS NOT NULL
+		  AND status = 'pending'
+		  AND not_before <= $2
+		  AND expires_at > $2
+		RETURNING account_id
+	`, id, now).Scan(&accountID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return accountID, true, nil
+}
+
+// ConfirmLostChannel clears the wait and, when the row was still awaiting
+// approval, moves it to pending. A new token is stored only when the row
+// does not already have one, so a confirmation cannot replace the factor
+// that was already sent.
+func ConfirmLostChannel(ctx context.Context, q Querier, id, accountID string, now, expires time.Time, tokenHash, cancelHash []byte) (storedToken []byte, ok bool, err error) {
+	err = q.QueryRow(ctx, `
+		UPDATE recoveries
+		SET status = 'pending',
+		    not_before = $3,
+		    expires_at = $4,
+		    email_token_hash = COALESCE(email_token_hash, $5),
+		    cancel_token_hash = CASE
+		        WHEN $5::bytea IS NOT NULL AND email_token_hash IS NULL THEN $6
+		        ELSE cancel_token_hash
+		    END
+		WHERE id = $1
+		  AND account_id = $2
+		  AND lost_channel IS NOT NULL
+		  AND status IN ('pending', 'pending_approval')
+		  AND expires_at > $3
+		RETURNING email_token_hash
+	`, id, accountID, now, expires, tokenHash, cancelHash).Scan(&storedToken)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return storedToken, true, nil
+}
+
+// LatestCompletedLostChannel is the channel the most recent completed recovery
+// lost. NULL with found=true is a two-channel recovery. found=false means
+// there is no completed recovery to read.
+func LatestCompletedLostChannel(ctx context.Context, q Querier, accountID string) (lost *string, found bool, err error) {
+	err = q.QueryRow(ctx, `
+		SELECT lost_channel FROM recoveries
+		WHERE account_id = $1 AND status = 'completed'
+		ORDER BY completed_at DESC, id DESC
+		LIMIT 1
+	`, accountID).Scan(&lost)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return lost, true, nil
 }

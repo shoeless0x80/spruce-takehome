@@ -30,6 +30,7 @@ const (
 	actionCompleted = "recovery.completed"
 	actionLocked    = "recovery.locked"
 	actionCancelled = "recovery.cancelled"
+	actionConfirmed = "recovery.session_confirmed"
 
 	actorAgent     = "agent"
 	actorAccount   = "account"
@@ -45,6 +46,7 @@ type Config struct {
 	HMACKey          []byte
 	RecoveryTTL      time.Duration
 	ApprovalTTL      time.Duration
+	LostChannelDelay time.Duration
 	MaxAttempts      int
 	Hold             time.Duration
 	AgentHourlyLimit int
@@ -67,7 +69,7 @@ func New(st *store.Store, clk clock.Clock, cfg Config, n notify.Notifier) (*Serv
 	if len(cfg.HMACKey) < 16 {
 		return nil, errors.New("recovery: hmac key too short")
 	}
-	if cfg.RecoveryTTL <= 0 || cfg.ApprovalTTL <= 0 || cfg.Hold <= 0 {
+	if cfg.RecoveryTTL <= 0 || cfg.ApprovalTTL <= 0 || cfg.Hold <= 0 || cfg.LostChannelDelay <= 0 {
 		return nil, errors.New("recovery: ttl must be positive")
 	}
 	if cfg.MaxAttempts < 1 || cfg.AgentHourlyLimit < 1 {
@@ -142,3 +144,27 @@ func isActiveConflict(err error) bool {
 }
 
 func strPtr(s string) *string { return &s }
+
+func lostPtr(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+func lostValue(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+// noteLost marks an audit detail for a recovery that used one channel.
+// needs_review is a bool so the canonical audit bytes stay stable.
+func noteLost(detail map[string]any, lost string) {
+	if lost == "" || detail == nil {
+		return
+	}
+	detail["lost_channel"] = lost
+	detail["needs_review"] = true
+}

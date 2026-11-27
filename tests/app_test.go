@@ -60,6 +60,7 @@ func newApp(t *testing.T) *app {
 		HMACKey:          []byte("test-hmac-key-32-bytes-minimum!!"),
 		RecoveryTTL:      30 * time.Minute,
 		ApprovalTTL:      24 * time.Hour,
+		LostChannelDelay: 24 * time.Hour,
 		MaxAttempts:      5,
 		Hold:             72 * time.Hour,
 		AgentHourlyLimit: 10,

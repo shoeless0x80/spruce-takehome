@@ -43,8 +43,8 @@ func (s *Service) ApproveSenior(ctx context.Context, agent store.Agent, recovery
 	if agent.LinkedAccountID != nil && *agent.LinkedAccountID == rec.AccountID {
 		return Approved{}, ErrForbidden
 	}
-	return s.approve(ctx, rec, func(ctx context.Context, tx store.Querier, now, expires time.Time, emailHash, smsMAC, cancelHash []byte) (string, string, bool, error) {
-		return store.ApproveBySenior(ctx, tx, rec.ID, agent.ID, agent.LinkedAccountID, emailHash, smsMAC, cancelHash, now, expires)
+	return s.approve(ctx, rec, func(ctx context.Context, tx store.Querier, now time.Time, notBefore *time.Time, expires time.Time, emailHash, smsMAC, cancelHash []byte) (string, string, bool, error) {
+		return store.ApproveBySenior(ctx, tx, rec.ID, agent.ID, agent.LinkedAccountID, emailHash, smsMAC, cancelHash, now, notBefore, expires)
 	}, audit.Entry{
 		ActorType: actorAgent, ActorID: agent.ID, Action: actionApproved,
 		Detail: map[string]any{"approver": "senior_agent", "agent_id": agent.ID},
@@ -66,15 +66,15 @@ func (s *Service) ApproveOrgAdmin(ctx context.Context, caller store.Account, rec
 	if rec.OrgID == nil || *rec.OrgID != *caller.OrgID {
 		return Approved{}, ErrForbidden
 	}
-	return s.approve(ctx, rec, func(ctx context.Context, tx store.Querier, now, expires time.Time, emailHash, smsMAC, cancelHash []byte) (string, string, bool, error) {
-		return store.ApproveByOrgAdmin(ctx, tx, rec.ID, caller.ID, *caller.OrgID, emailHash, smsMAC, cancelHash, now, expires)
+	return s.approve(ctx, rec, func(ctx context.Context, tx store.Querier, now time.Time, notBefore *time.Time, expires time.Time, emailHash, smsMAC, cancelHash []byte) (string, string, bool, error) {
+		return store.ApproveByOrgAdmin(ctx, tx, rec.ID, caller.ID, *caller.OrgID, emailHash, smsMAC, cancelHash, now, notBefore, expires)
 	}, audit.Entry{
 		ActorType: actorAccount, ActorID: caller.ID, Action: actionApproved,
 		Detail: map[string]any{"approver": "org_admin", "account_id": caller.ID},
 	})
 }
 
-type approveFn func(ctx context.Context, tx store.Querier, now, expires time.Time, emailHash, smsMAC, cancelHash []byte) (accountID, ticketID string, ok bool, err error)
+type approveFn func(ctx context.Context, tx store.Querier, now time.Time, notBefore *time.Time, expires time.Time, emailHash, smsMAC, cancelHash []byte) (accountID, ticketID string, ok bool, err error)
 
 func (s *Service) loadApprovable(ctx context.Context, recoveryID, wantApprover string) (store.Recovery, error) {
 	if !validUUID(recoveryID) {
@@ -101,6 +101,7 @@ func (s *Service) loadApprovable(ctx context.Context, recoveryID, wantApprover s
 func (s *Service) approve(ctx context.Context, rec store.Recovery, fn approveFn, entry audit.Entry) (Approved, error) {
 	now := s.now()
 	expires := now.Add(s.cfg.RecoveryTTL)
+	var notBefore *time.Time
 	// A new cancel token is issued because only the hash was stored. The link
 	// in the earlier "awaiting approval" notice stops working. The notices
 	// that carry the email token and SMS code carry the link that matches.
@@ -108,15 +109,28 @@ func (s *Service) approve(ctx context.Context, rec store.Recovery, fn approveFn,
 	if err != nil {
 		return Approved{}, err
 	}
-	smsCode, err := security.NewSMSCode()
-	if err != nil {
-		return Approved{}, err
-	}
 	cancelPlain, cancelHash, err := security.NewToken()
 	if err != nil {
 		return Approved{}, err
 	}
-	smsMAC := security.SMSMAC(s.cfg.HMACKey, rec.ID, smsCode)
+	var smsCode string
+	var smsMAC []byte
+	if rec.LostChannel != nil {
+		// A sole admin still waits after the senior approves. Any other
+		// approver is the extra factor, so the window opens at approval.
+		start := now
+		if rec.RequiredApprover == "senior_agent" {
+			start = now.Add(s.cfg.LostChannelDelay)
+		}
+		notBefore = &start
+		expires = start.Add(s.cfg.RecoveryTTL)
+	} else {
+		smsCode, err = security.NewSMSCode()
+		if err != nil {
+			return Approved{}, err
+		}
+		smsMAC = security.SMSMAC(s.cfg.HMACKey, rec.ID, smsCode)
+	}
 
 	tx, err := s.store.Begin(ctx)
 	if err != nil {
@@ -124,7 +138,7 @@ func (s *Service) approve(ctx context.Context, rec store.Recovery, fn approveFn,
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	accountID, ticketID, ok, err := fn(ctx, tx, now, expires, emailHash, smsMAC, cancelHash)
+	accountID, ticketID, ok, err := fn(ctx, tx, now, notBefore, expires, emailHash, smsMAC, cancelHash)
 	if err != nil {
 		return Approved{}, err
 	}
@@ -138,13 +152,13 @@ func (s *Service) approve(ctx context.Context, rec store.Recovery, fn approveFn,
 	entry.TS = now
 	entry.AccountID = strPtr(accountID)
 	entry.RecoveryID = strPtr(rec.ID)
+	noteLost(entry.Detail, lostValue(rec.LostChannel))
 	if err := s.audit(ctx, tx, entry); err != nil {
 		return Approved{}, err
 	}
-	// Same delivery as an immediately-pending recovery: token to the email on
-	// file, code to the phone on file, cancel link on both. The agent never
-	// chose those addresses.
-	if err := s.notifyInitiated(ctx, tx, acct, ticketID, "pending", "none", emailPlain, smsCode, cancelPlain); err != nil {
+	// Same delivery as an immediately-pending recovery. A lost-channel row
+	// gets the one token on the remaining channel and no SMS code.
+	if err := s.notifyInitiated(ctx, tx, acct, ticketID, "pending", "none", lostValue(rec.LostChannel), emailPlain, smsCode, cancelPlain); err != nil {
 		return Approved{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -209,11 +223,31 @@ func (s *Service) Cancel(ctx context.Context, token string) error {
 	return tx.Commit(ctx)
 }
 
-// CheckContactChange reports whether the post-recovery hold is in force.
-// It does not change the account. The hold is a signal the real account
-// service has to enforce; this stub exists so the gate can be tested.
-func (s *Service) CheckContactChange(acct store.Account) error {
-	if acct.SensitiveHoldUntil != nil && acct.SensitiveHoldUntil.After(s.now()) {
+// CheckContactChange reports whether a contact field is frozen by the hold.
+// It does not change the account. The channel that carried the recovery
+// factor stays frozen; the lost channel can be put back. A two-channel
+// recovery froze both, and so does a hold we cannot attribute.
+func (s *Service) CheckContactChange(ctx context.Context, acct store.Account, email, phone *string) error {
+	if acct.SensitiveHoldUntil == nil || !acct.SensitiveHoldUntil.After(s.now()) {
+		return nil
+	}
+	if email == nil && phone == nil {
+		return nil
+	}
+	lost, found, err := store.LatestCompletedLostChannel(ctx, s.store.Pool(), acct.ID)
+	if err != nil {
+		return err
+	}
+	freezeEmail, freezePhone := true, true
+	if found && lost != nil {
+		switch *lost {
+		case "phone":
+			freezePhone = false
+		case "email":
+			freezeEmail = false
+		}
+	}
+	if (email != nil && freezeEmail) || (phone != nil && freezePhone) {
 		return ErrSensitiveHold
 	}
 	return nil

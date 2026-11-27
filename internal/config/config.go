@@ -26,6 +26,7 @@ type Config struct {
 	DemoKey          string
 	RecoveryTTL      time.Duration
 	ApprovalTTL      time.Duration
+	LostChannelDelay time.Duration
 	MaxAttempts      int
 	Hold             time.Duration
 	AgentHourlyLimit int
@@ -68,6 +69,9 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	if c.ApprovalTTL, err = envDuration("APPROVAL_TTL", 24*time.Hour); err != nil {
+		return Config{}, err
+	}
+	if c.LostChannelDelay, err = envDuration("LOST_CHANNEL_DELAY", 24*time.Hour); err != nil {
 		return Config{}, err
 	}
 	if c.Hold, err = envDuration("HOLD", 72*time.Hour); err != nil {

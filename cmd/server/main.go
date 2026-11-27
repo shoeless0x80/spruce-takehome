@@ -55,6 +55,7 @@ func run(logger *slog.Logger) error {
 		HMACKey:          cfg.HMACKey,
 		RecoveryTTL:      cfg.RecoveryTTL,
 		ApprovalTTL:      cfg.ApprovalTTL,
+		LostChannelDelay: cfg.LostChannelDelay,
 		MaxAttempts:      cfg.MaxAttempts,
 		Hold:             cfg.Hold,
 		AgentHourlyLimit: cfg.AgentHourlyLimit,

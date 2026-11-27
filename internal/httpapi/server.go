@@ -57,6 +57,7 @@ func New(svc *recovery.Service, cfg Config) http.Handler {
 	mux.HandleFunc("GET /v1/org/recoveries", s.listOrg)
 	mux.HandleFunc("POST /v1/org/recoveries/{id}/approve", s.approveOrg)
 	mux.HandleFunc("POST /v1/recoveries/complete", s.complete)
+	mux.HandleFunc("POST /v1/recoveries/{id}/confirm-session", s.confirmSession)
 	mux.HandleFunc("POST /v1/recoveries/cancel", s.cancel)
 	mux.HandleFunc("PATCH /v1/accounts/me/contact", s.contact)
 	// The holder pages are the links in the email. They are always registered.
@@ -132,13 +133,14 @@ func (s *server) initiate(w http.ResponseWriter, r *http.Request) {
 		TicketID     string   `json:"ticket_id"`
 		Reason       string   `json:"reason"`
 		Verification []string `json:"verification_performed"`
+		LostChannel  string   `json:"lost_channel"`
 	}
 	if !decode(w, r, &body) {
 		return
 	}
 	out, err := s.svc.Initiate(r.Context(), recovery.InitiateInput{
 		Agent: agent, AccountID: body.AccountID, TicketID: body.TicketID,
-		Reason: body.Reason, Verification: body.Verification,
+		Reason: body.Reason, Verification: body.Verification, LostChannel: body.LostChannel,
 	})
 	if err != nil {
 		s.fail(w, "initiate", err)
@@ -236,6 +238,24 @@ func (s *server) approveOrg(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *server) confirmSession(w http.ResponseWriter, r *http.Request) {
+	acct, err := s.svc.AuthenticateSession(r.Context(), bearer(r))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	out, err := s.svc.ConfirmSession(r.Context(), acct, r.PathValue("id"))
+	if err != nil {
+		s.fail(w, "confirm_session", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"recovery_id": out.RecoveryID,
+		"status":      out.Status,
+		"expires_at":  out.ExpiresAt,
+	})
+}
+
 func (s *server) cancel(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		CancelToken string `json:"cancel_token"`
@@ -256,8 +276,7 @@ func (s *server) contact(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	// Decode so unknown fields are rejected. The values are discarded.
-	// This route does not update email or phone; it only proves the hold.
+	// The body is not stored. A present field is what the hold decides on.
 	var body struct {
 		Email *string `json:"email"`
 		Phone *string `json:"phone"`
@@ -265,7 +284,7 @@ func (s *server) contact(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	if err := s.svc.CheckContactChange(acct); err != nil {
+	if err := s.svc.CheckContactChange(r.Context(), acct, body.Email, body.Phone); err != nil {
 		s.fail(w, "contact", err)
 		return
 	}
