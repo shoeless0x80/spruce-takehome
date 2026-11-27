@@ -15,7 +15,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/shawnbanta/spruce-takehome/internal/store"
+	"github.com/shoeless0x80/spruce-takehome/internal/store"
 )
 
 // Entry is one audit event before it is chained.

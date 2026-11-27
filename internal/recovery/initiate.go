@@ -8,11 +8,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shawnbanta/spruce-takehome/internal/audit"
-	"github.com/shawnbanta/spruce-takehome/internal/id"
-	"github.com/shawnbanta/spruce-takehome/internal/notify"
-	"github.com/shawnbanta/spruce-takehome/internal/security"
-	"github.com/shawnbanta/spruce-takehome/internal/store"
+	"github.com/shoeless0x80/spruce-takehome/internal/audit"
+	"github.com/shoeless0x80/spruce-takehome/internal/id"
+	"github.com/shoeless0x80/spruce-takehome/internal/notify"
+	"github.com/shoeless0x80/spruce-takehome/internal/security"
+	"github.com/shoeless0x80/spruce-takehome/internal/store"
 )
 
 // InitiateInput is what support is allowed to send. There is no destination

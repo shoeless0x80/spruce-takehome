@@ -5,9 +5,9 @@ import (
 	"errors"
 	"time"
 
-	"github.com/shawnbanta/spruce-takehome/internal/audit"
-	"github.com/shawnbanta/spruce-takehome/internal/security"
-	"github.com/shawnbanta/spruce-takehome/internal/store"
+	"github.com/shoeless0x80/spruce-takehome/internal/audit"
+	"github.com/shoeless0x80/spruce-takehome/internal/security"
+	"github.com/shoeless0x80/spruce-takehome/internal/store"
 )
 
 // Approved is the approve response. It carries no secret and no contact.

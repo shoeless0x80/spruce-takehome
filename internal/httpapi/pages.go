@@ -3,7 +3,7 @@ package httpapi
 import (
 	"net/http"
 
-	"github.com/shawnbanta/spruce-takehome/internal/httpapi/web"
+	"github.com/shoeless0x80/spruce-takehome/internal/httpapi/web"
 )
 
 // The pages take a secret from the URL fragment and then render API data.

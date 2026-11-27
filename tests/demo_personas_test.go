@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shawnbanta/spruce-takehome/internal/audit"
-	"github.com/shawnbanta/spruce-takehome/internal/demo"
-	"github.com/shawnbanta/spruce-takehome/internal/httpapi"
-	"github.com/shawnbanta/spruce-takehome/internal/store"
+	"github.com/shoeless0x80/spruce-takehome/internal/audit"
+	"github.com/shoeless0x80/spruce-takehome/internal/demo"
+	"github.com/shoeless0x80/spruce-takehome/internal/httpapi"
+	"github.com/shoeless0x80/spruce-takehome/internal/store"
 )
 
 func TestDemoPersonas_RequireKeyAndWork(t *testing.T) {

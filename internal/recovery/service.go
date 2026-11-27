@@ -13,10 +13,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/shawnbanta/spruce-takehome/internal/clock"
-	"github.com/shawnbanta/spruce-takehome/internal/demo"
-	"github.com/shawnbanta/spruce-takehome/internal/notify"
-	"github.com/shawnbanta/spruce-takehome/internal/store"
+	"github.com/shoeless0x80/spruce-takehome/internal/clock"
+	"github.com/shoeless0x80/spruce-takehome/internal/demo"
+	"github.com/shoeless0x80/spruce-takehome/internal/notify"
+	"github.com/shoeless0x80/spruce-takehome/internal/store"
 )
 
 const (

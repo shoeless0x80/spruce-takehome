@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/shawnbanta/spruce-takehome/internal/store"
-	"github.com/shawnbanta/spruce-takehome/migrations"
+	"github.com/shoeless0x80/spruce-takehome/internal/store"
+	"github.com/shoeless0x80/spruce-takehome/migrations"
 )
 
 // Apply runs any embedded SQL file that is not yet recorded in schema_migrations.

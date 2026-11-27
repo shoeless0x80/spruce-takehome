@@ -7,10 +7,10 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/shawnbanta/spruce-takehome/internal/id"
-	"github.com/shawnbanta/spruce-takehome/internal/migrate"
-	"github.com/shawnbanta/spruce-takehome/internal/security"
-	"github.com/shawnbanta/spruce-takehome/internal/store"
+	"github.com/shoeless0x80/spruce-takehome/internal/id"
+	"github.com/shoeless0x80/spruce-takehome/internal/migrate"
+	"github.com/shoeless0x80/spruce-takehome/internal/security"
+	"github.com/shoeless0x80/spruce-takehome/internal/store"
 )
 
 func TestMigrationsApplyTwiceAndEnforceActiveRecovery(t *testing.T) {

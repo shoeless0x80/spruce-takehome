@@ -14,9 +14,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/shawnbanta/spruce-takehome/internal/audit"
-	"github.com/shawnbanta/spruce-takehome/internal/security"
-	"github.com/shawnbanta/spruce-takehome/internal/store"
+	"github.com/shoeless0x80/spruce-takehome/internal/audit"
+	"github.com/shoeless0x80/spruce-takehome/internal/security"
+	"github.com/shoeless0x80/spruce-takehome/internal/store"
 )
 
 // Password is the shared fake password. Only its argon2id PHC string is stored.

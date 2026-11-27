@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shawnbanta/spruce-takehome/internal/security"
+	"github.com/shoeless0x80/spruce-takehome/internal/security"
 )
 
 func verify(hash, password string) (bool, error) {

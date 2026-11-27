@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shawnbanta/spruce-takehome/internal/demo"
-	"github.com/shawnbanta/spruce-takehome/internal/recovery"
-	"github.com/shawnbanta/spruce-takehome/internal/security"
+	"github.com/shoeless0x80/spruce-takehome/internal/demo"
+	"github.com/shoeless0x80/spruce-takehome/internal/recovery"
+	"github.com/shoeless0x80/spruce-takehome/internal/security"
 )
 
 const maxBody = 16 << 10

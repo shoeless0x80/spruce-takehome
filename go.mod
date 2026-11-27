@@ -1,4 +1,4 @@
-module github.com/shawnbanta/spruce-takehome
+module github.com/shoeless0x80/spruce-takehome
 
 go 1.23.0
 

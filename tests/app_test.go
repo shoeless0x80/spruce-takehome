@@ -13,13 +13,13 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/shawnbanta/spruce-takehome/internal/clock"
-	"github.com/shawnbanta/spruce-takehome/internal/httpapi"
-	"github.com/shawnbanta/spruce-takehome/internal/id"
-	"github.com/shawnbanta/spruce-takehome/internal/notify"
-	"github.com/shawnbanta/spruce-takehome/internal/recovery"
-	"github.com/shawnbanta/spruce-takehome/internal/security"
-	"github.com/shawnbanta/spruce-takehome/internal/store"
+	"github.com/shoeless0x80/spruce-takehome/internal/clock"
+	"github.com/shoeless0x80/spruce-takehome/internal/httpapi"
+	"github.com/shoeless0x80/spruce-takehome/internal/id"
+	"github.com/shoeless0x80/spruce-takehome/internal/notify"
+	"github.com/shoeless0x80/spruce-takehome/internal/recovery"
+	"github.com/shoeless0x80/spruce-takehome/internal/security"
+	"github.com/shoeless0x80/spruce-takehome/internal/store"
 )
 
 const (

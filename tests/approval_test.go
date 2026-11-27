@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shawnbanta/spruce-takehome/internal/audit"
-	"github.com/shawnbanta/spruce-takehome/internal/store"
+	"github.com/shoeless0x80/spruce-takehome/internal/audit"
+	"github.com/shoeless0x80/spruce-takehome/internal/store"
 )
 
 func hasSecret(msgs []delivery) bool {

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shawnbanta/spruce-takehome/internal/security"
+	"github.com/shoeless0x80/spruce-takehome/internal/security"
 )
 
 func completeBody(token, code, password string) map[string]string {

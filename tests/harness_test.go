@@ -11,7 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/shawnbanta/spruce-takehome/internal/migrate"
+	"github.com/shoeless0x80/spruce-takehome/internal/migrate"
 )
 
 func databaseURL() string { return os.Getenv("DATABASE_URL") }
