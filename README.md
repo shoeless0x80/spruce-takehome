@@ -1,26 +1,42 @@
 # Support-assisted account recovery
 
-A support agent starts a recovery. The account holder finishes it with the link in the email and the code sent to the phone on file, then sets a new password. A second org admin, or a senior agent, has to approve first when the account is an org admin. See [DESIGN.md](DESIGN.md).
+A Spruce support agent can start an account recovery but can never finish it, see a secret, or choose where it goes. The user finishes with the link sent to their email and the code sent to their phone. If they've lost one of those, the recovery goes only to the one they still have, plus an admin approval, a signed-in session, or a waiting period. Go service, Postgres, Docker, deployed on Fly.io. The written portion is in [DESIGN.md](DESIGN.md).
 
-## Run locally
+Email and SMS are simulated: messages land in an outbox table that the demo reads, so nothing is actually sent. All data is fake.
 
-```bash
-docker compose up --build -d
-make test
-make demo
-```
+## Try the hosted demo (no setup)
 
-`make demo` calls `http://localhost:8080`. The local demo key is `local-demo-key-not-for-production`.
-
-## Hosted demo
-
-https://spruce-recovery-demo.fly.dev
-
-The demo key is provided separately.
+Needs `bash`, `curl` and `python3`.
 
 ```bash
-DEMO_KEY='<demo key>' ./scripts/demo.sh https://spruce-recovery-demo.fly.dev
+git clone https://github.com/shoeless0x80/spruce-takehome.git && cd spruce-takehome
+DEMO_KEY='<demo key from my email>' ./scripts/demo.sh https://spruce-recovery-demo.fly.dev
 ```
+
+The first request after a quiet period can take a few seconds while the app and database wake up.
+
+## Run it locally
+
+Needs Docker, Go 1.23+ and `make`. No key needed.
+
+```bash
+docker compose up --build -d   # app on http://localhost:8080 + Postgres
+make test                      # attack tests, with the race detector
+make demo                      # the scripted walkthrough below
+```
+
+## What the demo shows
+
+Each scene prints `ok` or `FAIL` for every step:
+
+1. **Lost phone, clinician:** nothing is sent until an org admin approves, then only the email link.
+2. **Lost phone, patient:** completing during the wait fails; confirming from a signed-in session unlocks it.
+3. **Happy path:** email link + SMS code completes the recovery.
+4. **Replay attack:** the same link can't be used twice.
+5. **Admin approval:** no link or code goes out until a co-admin approves.
+6. **Resend:** a second request replaces the first; the old link stops working.
+7. **Brute force:** 5 wrong codes lock it; the right code afterward still fails.
+8. **Agent redirect attempt:** an agent trying to add an `email` field is rejected.
 
 ## Endpoints
 
