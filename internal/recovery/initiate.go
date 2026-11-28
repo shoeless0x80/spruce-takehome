@@ -37,8 +37,9 @@ type Initiated struct {
 	ExpiresAt   time.Time
 }
 
-// Initiate creates one recovery. The active-row rule is the unique index.
-// A unique violation is 409, not a check-then-insert.
+// Initiate creates one recovery. An active row for the account is moved to
+// superseded in this same transaction, then the new row is inserted. The
+// one-active index stays; a unique violation is still 409.
 func (s *Service) Initiate(ctx context.Context, in InitiateInput) (Initiated, error) {
 	in.TicketID = strings.TrimSpace(in.TicketID)
 	in.Reason = strings.TrimSpace(in.Reason)
@@ -109,6 +110,12 @@ func (s *Service) Initiate(ctx context.Context, in InitiateInput) (Initiated, er
 		}
 		return Initiated{}, ErrRateLimited
 	}
+	// The account lock covers the cap, the cooldown read, and the supersede.
+	// Held after the agent lock and before the audit lock, so two initiates
+	// cannot deadlock with each other or with the chain.
+	if err := store.LockAccount(ctx, tx, acct.ID); err != nil {
+		return Initiated{}, err
+	}
 	cooling, err := store.AccountInCooldown(ctx, tx, acct.ID, now.Add(-Cooldown))
 	if err != nil {
 		return Initiated{}, err
@@ -118,6 +125,20 @@ func (s *Service) Initiate(ctx context.Context, in InitiateInput) (Initiated, er
 			return Initiated{}, err
 		}
 		return Initiated{}, ErrAccountCooldown
+	}
+	made, err := store.CountAccountRecoveries(ctx, tx, acct.ID, now.Add(-AccountRecoveryWindow))
+	if err != nil {
+		return Initiated{}, err
+	}
+	if made >= AccountRecoveryLimit {
+		if err := tx.Commit(ctx); err != nil {
+			return Initiated{}, err
+		}
+		return Initiated{}, ErrAccountRecoveryLimit
+	}
+	activeID, err := store.FindActiveRecovery(ctx, tx, acct.ID)
+	if err != nil {
+		return Initiated{}, err
 	}
 
 	approver, err := requiredApprover(ctx, tx, acct, lost != "")
@@ -171,6 +192,23 @@ func (s *Service) Initiate(ctx context.Context, in InitiateInput) (Initiated, er
 	if _, err := tx.Exec(ctx, "SAVEPOINT insert_recovery"); err != nil {
 		return Initiated{}, err
 	}
+	if activeID != "" {
+		ok, err := store.SupersedeRecovery(ctx, tx, activeID, now)
+		if err != nil {
+			return Initiated{}, err
+		}
+		if !ok {
+			// The row left pending after we read it. Do not insert, and keep
+			// the lazy expiry that already happened in this transaction.
+			if _, err := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT insert_recovery"); err != nil {
+				return Initiated{}, err
+			}
+			if err := tx.Commit(ctx); err != nil {
+				return Initiated{}, err
+			}
+			return Initiated{}, ErrConflict
+		}
+	}
 	err = store.InsertRecovery(ctx, tx, store.NewRecovery{
 		ID: recoveryID, AccountID: acct.ID, InitiatedBy: in.Agent.ID,
 		RequiredApprover: approver, TicketID: in.TicketID, Reason: in.Reason,
@@ -201,12 +239,27 @@ func (s *Service) Initiate(ctx context.Context, in InitiateInput) (Initiated, er
 		"verification":      strings.Join(in.Verification, "\n"),
 	}
 	noteLost(detail, lost)
+	if activeID != "" {
+		detail["supersedes"] = activeID
+		if err := s.audit(ctx, tx, audit.Entry{
+			TS: now, ActorType: actorAgent, ActorID: in.Agent.ID, Action: actionSuperseded,
+			AccountID: strPtr(acct.ID), RecoveryID: strPtr(activeID),
+			Detail: map[string]any{"superseded_by": recoveryID, "status": "superseded"},
+		}); err != nil {
+			return Initiated{}, err
+		}
+	}
 	if err := s.audit(ctx, tx, audit.Entry{
 		TS: now, ActorType: actorAgent, ActorID: in.Agent.ID, Action: actionInitiated,
 		AccountID: strPtr(acct.ID), RecoveryID: strPtr(recoveryID),
 		Detail: detail,
 	}); err != nil {
 		return Initiated{}, err
+	}
+	if activeID != "" {
+		if err := s.notifySuperseded(ctx, tx, acct, in.TicketID, cancelPlain); err != nil {
+			return Initiated{}, err
+		}
 	}
 	if err := s.notifyInitiated(ctx, tx, acct, in.TicketID, status, approver, lost, emailPlain, smsCode, cancelPlain); err != nil {
 		return Initiated{}, err
@@ -270,6 +323,28 @@ func maskedPhone(phone *string) string {
 		return "***"
 	}
 	return security.MaskPhone(*phone)
+}
+
+// notifySuperseded tells every channel on file that the previous links are dead.
+// The cancel link is the new recovery's, because the old one no longer matches a live row.
+func (s *Service) notifySuperseded(ctx context.Context, q store.Querier, acct store.Account, ticket, cancelPlain string) error {
+	cancelURL := s.publicURL("/cancel", "ct", cancelPlain)
+	body := fmt.Sprintf("A new recovery was started for your account (ticket %s). Earlier links and codes no longer work. Not you? Cancel: %s", ticket, cancelURL)
+	if err := s.send(ctx, q, notify.Message{
+		Channel: "email", Destination: acct.Email, Template: "recovery_superseded",
+		AccountID: acct.ID, TicketID: ticket, Body: body,
+		CancelURL: cancelURL, CancelToken: cancelPlain,
+	}); err != nil {
+		return err
+	}
+	if !hasPhone(acct.Phone) {
+		return nil
+	}
+	return s.send(ctx, q, notify.Message{
+		Channel: "sms", Destination: *acct.Phone, Template: "recovery_superseded",
+		AccountID: acct.ID, TicketID: ticket, Body: body,
+		CancelURL: cancelURL, CancelToken: cancelPlain,
+	})
 }
 
 func (s *Service) notifyInitiated(ctx context.Context, q store.Querier, acct store.Account, ticket, status, approver, lost, emailToken, smsCode, cancelPlain string) error {

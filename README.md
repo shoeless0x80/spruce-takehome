@@ -27,7 +27,7 @@ DEMO_KEY='<demo key>' ./scripts/demo.sh https://spruce-recovery-demo.fly.dev
 | Method | Path | Caller | Purpose |
 |---|---|---|---|
 | GET | `/healthz` | anyone | database is reachable |
-| POST | `/v1/support/recoveries` | agent | start a recovery; optional `lost_channel` of `phone` or `email` |
+| POST | `/v1/support/recoveries` | agent | start a recovery and replace any active one; optional `lost_channel` of `phone` or `email` |
 | POST | `/v1/support/recoveries/{id}/approve` | senior agent | approve a sole-admin recovery |
 | GET | `/v1/org/recoveries` | org admin | list pending approvals in the caller's org |
 | POST | `/v1/org/recoveries/{id}/approve` | org admin | approve a co-admin recovery |

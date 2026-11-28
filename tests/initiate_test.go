@@ -67,7 +67,10 @@ func TestAgentResponse_NeverContainsSecretsOrFullContact(t *testing.T) {
 	}
 
 	again, againBody := a.do(t, http.MethodPost, "/v1/support/recoveries", key, initiateBody(accountID))
-	mustStatus(t, again, againBody, http.StatusConflict)
+	mustStatus(t, again, againBody, http.StatusOK)
+	if strings.Contains(string(againBody), email) || strings.Contains(string(againBody), "+15555550123") {
+		t.Fatalf("full contact in second response: %s", againBody)
+	}
 }
 
 func TestAgentCannotRedirectDelivery(t *testing.T) {

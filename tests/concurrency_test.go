@@ -52,40 +52,44 @@ func TestConcurrentCompleteSameToken_OnlyOneWins(t *testing.T) {
 	}
 }
 
-func TestConcurrentInitiate_CreatesOneRecovery(t *testing.T) {
+func TestConcurrentInitiate_ExactlyOneActive_CapHolds(t *testing.T) {
 	a := newApp(t)
 	accountID := a.addPatient(t, phone("+15555550182"))
 	_, key := a.addAgent(t, "agent", nil)
 	const n = 50
-	codes := make([]int, n)
+	var okN, limited, other atomic.Int32
 	var wg sync.WaitGroup
 	start := make(chan struct{})
 	for i := 0; i < n; i++ {
 		wg.Add(1)
-		go func(i int) {
+		go func() {
 			defer wg.Done()
 			<-start
-			codes[i], _, _ = a.roundTrip(http.MethodPost, "/v1/support/recoveries", key, initiateBody(accountID))
-		}(i)
+			status, _, err := a.roundTrip(http.MethodPost, "/v1/support/recoveries", key, initiateBody(accountID))
+			if err != nil {
+				other.Add(1)
+				return
+			}
+			switch status {
+			case http.StatusOK:
+				okN.Add(1)
+			case http.StatusTooManyRequests:
+				limited.Add(1)
+			default:
+				other.Add(1)
+			}
+		}()
 	}
 	close(start)
 	wg.Wait()
-	ok, conflict := 0, 0
-	for _, code := range codes {
-		switch code {
-		case http.StatusOK:
-			ok++
-		case http.StatusConflict:
-			conflict++
-		default:
-			t.Fatalf("status %d in %v", code, codes)
-		}
+	if okN.Load() != 3 || limited.Load() != n-3 || other.Load() != 0 {
+		t.Fatalf("ok=%d limited=%d other=%d", okN.Load(), limited.Load(), other.Load())
 	}
-	if ok != 1 || conflict != n-1 {
-		t.Fatalf("ok=%d conflict=%d", ok, conflict)
-	}
-	if got := a.recoveryCount(t, accountID); got != 1 {
+	if got := a.recoveryCount(t, accountID); got != 3 {
 		t.Fatalf("rows %d", got)
+	}
+	if got := a.activeRecoveries(t, accountID); got != 1 {
+		t.Fatalf("active %d", got)
 	}
 }
 

@@ -313,6 +313,19 @@ func (a *app) accountSecrets(t *testing.T, id string) (version int, hash string)
 	return version, hash
 }
 
+func (a *app) activeRecoveries(t *testing.T, accountID string) int {
+	t.Helper()
+	var n int
+	err := a.pool.QueryRow(context.Background(), `
+		SELECT count(*) FROM recoveries
+		WHERE account_id = $1 AND status IN ('pending', 'pending_approval')
+	`, accountID).Scan(&n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
 func (a *app) recoveryCount(t *testing.T, accountID string) int {
 	t.Helper()
 	var n int

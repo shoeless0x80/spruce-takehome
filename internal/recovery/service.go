@@ -21,16 +21,22 @@ import (
 
 const (
 	// Cooldown is fixed. A cancelled, expired, or locked recovery blocks a new
-	// one for this long so a caller cannot spin the flow.
+	// one for this long so a caller cannot spin the flow. Superseded does not.
 	Cooldown = 15 * time.Minute
 
-	actionInitiated = "recovery.initiated"
-	actionExpired   = "recovery.expired"
-	actionApproved  = "recovery.approved"
-	actionCompleted = "recovery.completed"
-	actionLocked    = "recovery.locked"
-	actionCancelled = "recovery.cancelled"
-	actionConfirmed = "recovery.session_confirmed"
+	// An account can be handed three recoveries in a day, including the ones
+	// a later initiate replaced. The cap is what stops a resend loop.
+	AccountRecoveryLimit  = 3
+	AccountRecoveryWindow = 24 * time.Hour
+
+	actionInitiated  = "recovery.initiated"
+	actionSuperseded = "recovery.superseded"
+	actionExpired    = "recovery.expired"
+	actionApproved   = "recovery.approved"
+	actionCompleted  = "recovery.completed"
+	actionLocked     = "recovery.locked"
+	actionCancelled  = "recovery.cancelled"
+	actionConfirmed  = "recovery.session_confirmed"
 
 	actorAgent     = "agent"
 	actorAccount   = "account"

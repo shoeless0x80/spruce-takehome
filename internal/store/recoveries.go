@@ -56,6 +56,57 @@ func ExpireStale(ctx context.Context, q Querier, accountID string, now time.Time
 	return out, rows.Err()
 }
 
+// LockAccount serializes the per-account recovery cap. The namespace is not
+// the agent, audit, or migration namespace, so two accounts do not share a
+// budget and this lock cannot stall the audit chain.
+func LockAccount(ctx context.Context, q Querier, accountID string) error {
+	_, err := q.Exec(ctx, `SELECT pg_advisory_xact_lock($1, $2)`, LockNSAccountCap, AdvisoryKey(accountID))
+	return err
+}
+
+// CountAccountRecoveries counts every status. Superseded rows still count,
+// which is what stops a caller from replacing a recovery forever.
+func CountAccountRecoveries(ctx context.Context, q Querier, accountID string, since time.Time) (int, error) {
+	var n int
+	err := q.QueryRow(ctx, `
+		SELECT count(*) FROM recoveries
+		WHERE account_id = $1 AND created_at > $2
+	`, accountID, since).Scan(&n)
+	return n, err
+}
+
+// FindActiveRecovery returns the live row, or "" when there is none.
+func FindActiveRecovery(ctx context.Context, q Querier, accountID string) (string, error) {
+	var id string
+	err := q.QueryRow(ctx, `
+		SELECT id FROM recoveries
+		WHERE account_id = $1 AND status IN ('pending', 'pending_approval')
+	`, accountID).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
+}
+
+// SupersedeRecovery moves a live row to the terminal superseded status.
+// Zero rows means the row left pending between the read and this update.
+func SupersedeRecovery(ctx context.Context, q Querier, id string, now time.Time) (bool, error) {
+	var got string
+	err := q.QueryRow(ctx, `
+		UPDATE recoveries
+		SET status = 'superseded', closed_at = $2
+		WHERE id = $1 AND status IN ('pending', 'pending_approval')
+		RETURNING id
+	`, id, now).Scan(&got)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func AccountInCooldown(ctx context.Context, q Querier, accountID string, since time.Time) (bool, error) {
 	var yes bool
 	err := q.QueryRow(ctx, `

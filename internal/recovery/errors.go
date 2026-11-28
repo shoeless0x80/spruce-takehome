@@ -21,17 +21,18 @@ func PolicyError(reasons []string) *Error {
 }
 
 var (
-	ErrBadRequest       = &Error{Status: 400, Code: "bad_request"}
-	ErrInvalidOrExpired = &Error{Status: 400, Code: "invalid_or_expired"}
-	ErrUnauthorized     = &Error{Status: 401, Code: "unauthorized"}
-	ErrForbidden        = &Error{Status: 403, Code: "forbidden"}
-	ErrNotFound         = &Error{Status: 404, Code: "not_found"}
-	ErrConflict         = &Error{Status: 409, Code: "active_recovery_exists"}
-	ErrNotApprovable    = &Error{Status: 409, Code: "not_approvable"}
-	ErrNeedsEscalation  = &Error{Status: 422, Code: "needs_escalation"}
-	ErrSensitiveHold    = &Error{Status: 423, Code: "sensitive_hold"}
-	ErrRateLimited      = &Error{Status: 429, Code: "rate_limited"}
-	ErrAccountCooldown  = &Error{Status: 429, Code: "account_cooldown"}
+	ErrBadRequest           = &Error{Status: 400, Code: "bad_request"}
+	ErrInvalidOrExpired     = &Error{Status: 400, Code: "invalid_or_expired"}
+	ErrUnauthorized         = &Error{Status: 401, Code: "unauthorized"}
+	ErrForbidden            = &Error{Status: 403, Code: "forbidden"}
+	ErrNotFound             = &Error{Status: 404, Code: "not_found"}
+	ErrConflict             = &Error{Status: 409, Code: "active_recovery_exists"}
+	ErrNotApprovable        = &Error{Status: 409, Code: "not_approvable"}
+	ErrNeedsEscalation      = &Error{Status: 422, Code: "needs_escalation"}
+	ErrSensitiveHold        = &Error{Status: 423, Code: "sensitive_hold"}
+	ErrRateLimited          = &Error{Status: 429, Code: "rate_limited"}
+	ErrAccountCooldown      = &Error{Status: 429, Code: "account_cooldown"}
+	ErrAccountRecoveryLimit = &Error{Status: 429, Code: "account_recovery_limit"}
 )
 
 // AsError reports a mapped failure. Unknown errors stay internal.

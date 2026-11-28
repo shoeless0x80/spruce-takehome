@@ -223,10 +223,52 @@ req POST "$BASE/v1/recoveries/complete" \
   --data "{\"token\":\"$ATOKEN\",\"sms_code\":\"$ASMS\",\"new_password\":\"purple-monkey-dishwasher\"}"
 expect 200 "co-admin recovery completed"
 
+section "resend: a second initiate replaces the first"
+req POST "$BASE/v1/support/recoveries" \
+  -H "Authorization: Bearer $AGENT_KEY" \
+  -H 'Content-Type: application/json' \
+  --data "{\"account_id\":\"$COADMIN_A_ID\",\"ticket_id\":\"DEMO-RESEND\",\"reason\":\"demo resend\",\"verification_performed\":[\"name\"]}"
+expect 200 "initiate resend"
+RESEND_RID="$(json_get "$RESP" recovery_id)"
+req POST "$BASE/v1/org/recoveries/$RESEND_RID/approve" \
+  -H "Authorization: Bearer $COADMIN_B_SESSION"
+expect 200 "approve first resend"
+req GET "$BASE/demo/outbox?account_id=$COADMIN_A_ID" -H "X-Demo-Key: $DEMO_KEY"
+expect 200 "resend outbox"
+OLD_TOKEN="$(printf '%s' "$RESP" | pick token)"
+OLD_SMS="$(printf '%s' "$RESP" | pick code)"
+if [[ -z "$OLD_TOKEN" || -z "$OLD_SMS" ]]; then
+  die "first resend did not send both factors"
+fi
+req POST "$BASE/v1/support/recoveries" \
+  -H "Authorization: Bearer $AGENT_KEY" \
+  -H 'Content-Type: application/json' \
+  --data "{\"account_id\":\"$COADMIN_A_ID\",\"ticket_id\":\"DEMO-RESEND-2\",\"reason\":\"demo resend again\",\"verification_performed\":[\"name\"]}"
+expect 200 "initiate resend again"
+RESEND2="$(json_get "$RESP" recovery_id)"
+req POST "$BASE/v1/recoveries/complete" \
+  -H 'Content-Type: application/json' \
+  --data "{\"token\":\"$OLD_TOKEN\",\"sms_code\":\"$OLD_SMS\",\"new_password\":\"river-stone-lantern\"}"
+expect 400 "old token rejected"
+req POST "$BASE/v1/org/recoveries/$RESEND2/approve" \
+  -H "Authorization: Bearer $COADMIN_B_SESSION"
+expect 200 "approve replacement"
+req GET "$BASE/demo/outbox?account_id=$COADMIN_A_ID" -H "X-Demo-Key: $DEMO_KEY"
+expect 200 "replacement outbox"
+NEW_TOKEN="$(printf '%s' "$RESP" | pick token)"
+NEW_SMS="$(printf '%s' "$RESP" | pick code)"
+if [[ -z "$NEW_TOKEN" || -z "$NEW_SMS" || "$NEW_TOKEN" == "$OLD_TOKEN" ]]; then
+  die "replacement did not send a new token"
+fi
+req POST "$BASE/v1/recoveries/complete" \
+  -H 'Content-Type: application/json' \
+  --data "{\"token\":\"$NEW_TOKEN\",\"sms_code\":\"$NEW_SMS\",\"new_password\":\"river-stone-lantern\"}"
+expect 200 "new token completed"
+
 section "attack: brute force the SMS code"
 # Completing is limited to 10 requests a minute per IP. The scenes above
 # use part of that burst, so wait for it to refill before the guesses.
-sleep 20
+sleep 30
 req POST "$BASE/v1/support/recoveries" \
   -H "Authorization: Bearer $AGENT_KEY" \
   -H 'Content-Type: application/json' \
